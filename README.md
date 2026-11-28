@@ -228,9 +228,9 @@ on `SAVE`, `LOAD`, named `RUN`, `CHAIN`, and `FILES`. Only confirmed
 External data-file I/O (`OPEN`, `INPUT #`, `PRINT #`, random records),
 rename, delete and ASCII or protected saves are unavailable.
 
-**Preparing a library under DOS or CP/M-86.** Build both assembly utilities
-with `make romtools`. Run `build/dos/romxfer.exe` or
-`build/cpm/romxfer.cmd` on an IBM PC with two floppy drives. OS files
+**Preparing a library under DOS or CP/M-86.** The root of `mbasic.zip` contains
+`romxfer.exe` for DOS and `romxfer.cmd` for CP/M-86. To build them from source,
+run `make romtools`. Run the matching utility on an IBM PC with two floppy drives. OS files
 are on A: and the raw library disk is in physical B:. For example:
 
 ```text

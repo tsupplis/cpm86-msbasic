@@ -225,10 +225,11 @@ run: prog
 	cd $(BLD) && emu2 $(PROG)
 
 # Distribute one BASIC ROM at the archive root.
-dist: all rom
+dist: all rom romtools
 	rm -rf build/dist build/mbasic.zip
 	mkdir -p build/dist
 	cp build/dos/mbasic86.com build/cpm/mbasic86.cmd build/rom/mbasic.rom LICENSE.md build/dist/
+	cp build/dos/romxfer.exe build/cpm/romxfer.cmd build/dist/
 	cp ref/mbasic86.com build/dist/mbas528.com
 	cp ref/mbasic86.cmd build/dist/mbas522.cmd
 	cp ref/mbas521.com ref/obas451.com build/dist/
