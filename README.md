@@ -185,6 +185,13 @@ INT 18h. In the PCE XT configuration, substitute this file for
 `ibm-basic-1.10.rom` and leave the system BIOS in place. The target requires
 at least 16 KiB conventional RAM. IBM DOS BASICA compatibility is untested.
 
+Unzip `mbasic.zip`, change into `pce/`, and run `pce-ibmpc -c pce.cfg -r`.
+The CGA XT boots straight into BASIC with one writable, initialized 320 KiB
+floppy, `blank.img`, in A:. Saves persist in that image. In a source checkout,
+run `make rom` first. The distribution always generates a fresh
+empty floppy. The bundled 8088 XT BIOS is [GLaBIOS v0.4.2](https://github.com/640-KB/GLaBIOS/releases/tag/v0.4.2);
+its license is in `pce/rom/LICENSE.md`. [GLaBIOS source for this release](https://github.com/640-KB/GLaBIOS/tree/v0.4.2)
+
 The floppy is a read-mostly program library. Prepare a sector-formatted
 disk in A: at the ROM's `Ok` prompt with `INIT 320` or `INIT 720`;
 plain `INIT` selects 320 KiB. Type `YES` to replace the directory.

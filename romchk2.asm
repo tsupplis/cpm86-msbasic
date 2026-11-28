@@ -1,0 +1,6 @@
+; Reserved byte for the ROM packer in 8 KiB bank 2.
+CSEG SEGMENT BYTE PUBLIC 'CODESG'
+        PUBLIC ROMCHK2
+ROMCHK2 DB 0
+CSEG ENDS
+END

@@ -24,5 +24,13 @@ print(f'ROM uses {len(rom)} of 32768 bytes')
 if len(rom) >= 32768:
     sys.exit('IBM BASIC ROM window exceeded')
 rom.extend(b'\xff' * (32768 - len(rom)))
-rom[-1] = (rom[-1] - sum(rom)) & 255
+# GLaBIOS recognizes four individually checksummed 8 KiB BASIC ROMs.
+for bank in range(4):
+    start = bank * 8192
+    end = start + 8192
+    slot = end - 1 if bank == 3 else int(re.search(
+        rf'^\s*0000:([0-9A-F]+)\s+ROMCHK{bank}\s*$', symbols, re.M)[1], 16)
+    if not start <= slot < end:
+        sys.exit(f'Checksum slot outside ROM bank {bank}')
+    rom[slot] = (rom[slot] - sum(rom[start:end])) & 255
 output.write_bytes(rom)

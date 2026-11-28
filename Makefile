@@ -41,6 +41,10 @@ MODS    = gwmain gwdata gweval gwlist gwsts gwram gwinit \
 
 ifeq ($(TARGET),rom)
 MODS := $(filter-out giodsk oemio biboot,$(MODS)) romdisk rawvol romio romboot
+# Place a checksum object inside each occupied bank. mkrom checks the map.
+MODS := $(subst gwdata,romchk0 gwdata,$(MODS))
+MODS := $(subst biprtu,romchk1 biprtu,$(MODS))
+MODS := $(subst gio86,romchk2 gio86,$(MODS))
 endif
 
 INCS    = oem bintrp ibmres gio86u msdosu cfg
@@ -220,8 +224,7 @@ dump: prog
 run: prog
 	cd $(BLD) && emu2 $(PROG)
 
-# Flat archive (no directories): our three builds, the 5.28 / 5.22 / 5.21 / 4.51
-# reference binaries under 8.3 names and the license
+# Distribute one BASIC ROM at the archive root.
 dist: all rom
 	rm -rf build/dist build/mbasic.zip
 	mkdir -p build/dist
@@ -229,7 +232,12 @@ dist: all rom
 	cp ref/mbasic86.com build/dist/mbas528.com
 	cp ref/mbasic86.cmd build/dist/mbas522.cmd
 	cp ref/mbas521.com ref/obas451.com build/dist/
-	cd build/dist && zip -q ../mbasic.zip *
+	mkdir -p build/dist/pce/rom build/dist/pce/images
+	cp pce/images/rombasic.png build/dist/pce/images/
+	cp pce/pce.cfg pce/README.md build/dist/pce/
+	python3 tools/mkraw.py build/dist/pce/blank.img
+	cp pce/rom/glabios-5160-0.4.2.rom pce/rom/LICENSE.md build/dist/pce/rom/
+	cd build/dist && zip -qr ../mbasic.zip *
 	unzip -l build/mbasic.zip
 
 clean:
