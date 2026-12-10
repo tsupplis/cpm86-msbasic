@@ -80,7 +80,7 @@ and the OS resets seconds to zero. Inline BASIC programs can observe the
 clock ticking normally across midnight.
 
 To repeat the clock checks, run
-`python3 tests/clockpce.py CONFIG BOOT DATA minute` with a system disk
+`python3 tests/clockpce.py tests/xt.cfg BOOT DATA minute` with a system disk
 and a data floppy containing the current `MBASIC86.CMD` on B:.
 Use `unsupported` for CP/M-86 1.1, `--program-drive a` for a program on the
 boot floppy, or `--hard-disk` for an XM hard-disk boot configuration.
@@ -263,9 +263,9 @@ SAVE writes the payload and next end marker before committing the header.
 LOAD verifies the payload before replacing the program in RAM.
 
 Run the standalone PCE checks after building with
-`python3 tests/rompce.py ../cpm86-hacking/cpm86.cfg`. They use the IBM XT
+`python3 tests/rompce.py`. They use the IBM XT
 11/08/82 BIOS and temporary floppy images. To test the transfer utility, use
-`python3 tests/xferpce.py ../cpm86-hacking/cpm86.cfg dos boot.img`
+`python3 tests/xferpce.py tests/xt.cfg dos boot.img`
 (or `cpm`). Supply a boot disk with the matching MBASIC86 and ROMXFER builds
 on A:. The test uses a copy and a disposable raw floppy.
 

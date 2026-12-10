@@ -239,7 +239,8 @@ def test(config, rom, work):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('config', type=Path, help='cpm86-hacking/cpm86.cfg (IBM XT 11/08/82)')
+    parser.add_argument('config', nargs='?', type=Path, default=ROOT/'tests/xt.cfg',
+                        help='IBM XT configuration (default: tests/xt.cfg)')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         test(args.config.resolve(), ROOT/'build/rom/mbasic.rom', Path(tmp))
