@@ -1,4 +1,5 @@
 ; Direct-mode INIT is shared by the standalone interpreters.
+include cfg.inc
 DSEG segment public 'DATASG'
 extrn AUTFLG:word
 DSEG ends
@@ -18,6 +19,26 @@ ROMPROMPT:
         jnz promptReturn
         lea si,[bx+1]
         call spaces
+if SYSBAS
+        ; Like INIT, MON is a complete keyboard command, never a token.
+        extrn SYSMON:near
+        mov ax,[si]
+        and ax,0dfdfh
+        cmp ax,4f4dh            ; MO
+        jne tryInit
+        mov al,[si+2]
+        and al,0dfh
+        cmp al,'N'
+        jne promptReturn
+        add si,3
+        call spaces
+        cmp byte ptr [si],0
+        jne promptReturn
+        call SYSMON
+        stc
+        ret
+tryInit:
+endif
         mov di,offset initText
         mov cx,4
 matchInit:

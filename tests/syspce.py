@@ -228,6 +228,110 @@ def test_programs(work, disk):
     print('PASS tokenized .BAS round trip between ROM and SYS', flush=True)
 
 
+class ShiftXT(XT):
+    booting = True
+
+    def ready(self):
+        if not self.booting:
+            return super().ready()
+        # Hold Shift from the loader's handoff until BASIC requests input.
+        state = self.command('gb 1100:0000')
+        assert b'1100:0000' in state.splitlines()[1], state
+        self.command('key +shift')
+        super().ready()
+        self.command('key -shift')
+        self.booting = False
+
+
+def test_autoexec(work, disk):
+    disk.write_bytes(MASTER.read_bytes())
+    with XT(work) as xt:
+        check_banner(xt)
+        assert [s for s in xt.screen() if s][-2].endswith(' Bytes free')
+        xt.line('10 print 8675')
+        xt.enter('save "autoexec.bas"')
+    saved = disk.read_bytes()
+    assert files(saved)[b'AUTOEXECBAS'][0] == 255
+    with XT(work) as xt:
+        check_banner(xt)
+        rows = [s for s in xt.screen() if s]
+        assert rows[-2:] == [' 8675', 'Ok'] and rows.count('Ok') == 1, rows
+        xt.enter('print 5', ' 5')
+        xt.enter('system')
+        xt.enter('list')
+    with ShiftXT(work) as xt:
+        check_banner(xt)
+        assert ' 8675' not in xt.screen()
+        xt.enter('list')
+        xt.enter('run "autoexec"', ' 8675')
+    assert disk.read_bytes() == saved
+    print('PASS optional AUTOEXEC.BAS, cold boot, Shift bypass and SYSTEM', flush=True)
+
+    # The same floppy falls back to ROM when RAM is too small for Disk BASIC.
+    configure(work, rom=True, ram=64)
+    with XT(work) as xt:
+        check_banner(xt, disk=False)
+        assert ' 8675' not in xt.screen()
+        xt.enter('run "autoexec"', ' 8675')
+    configure(work)
+    print('PASS ROM fallback ignores AUTOEXEC.BAS until explicitly run', flush=True)
+
+
+def test_startfiles(work, disk):
+    source = work/'hello.bas'
+    source.write_bytes(b'10 PRINT ASC("\x0c")\n20 ERROR 5\r\n\x1a')
+    image = work/'nosys.img'
+    result = subprocess.run([sys.executable, ROOT/'tools/mkfat.py', image,
+                             '--boot', BOOT, '--autoexec', source], capture_output=True, text=True)
+    assert result.returncode == 2 and '--autoexec requires --system' in result.stderr, result
+    assert not image.exists()
+    print('PASS floppy builder requires MBASIC.SYS for --autoexec', flush=True)
+
+    # A Disk BASIC build has its own boot sector, even without make rom.
+    builder = work/'tools/mkfat.py'
+    builder.parent.mkdir()
+    shutil.copyfile(ROOT/'tools/mkfat.py', builder)
+    loader = work/'build/sys/boot.bin'
+    loader.parent.mkdir(parents=True)
+    shutil.copyfile(BOOT, loader)
+    for mode in ('ASCII', 'protected'):
+        image = work/f'{mode}.img'
+        subprocess.run([sys.executable, builder, image, '--size', '320',
+                        '--system', SYSTEM, '--autoexec', source], check=True, timeout=10)
+        disk.write_bytes(image.read_bytes())
+        if mode == 'ASCII':
+            assert files(disk.read_bytes())[b'AUTOEXECBAS'] == b'10 PRINT ASC("\x0c")\r\n20 ERROR 5\r\n\x1a'
+        with XT(work) as xt:
+            check_banner(xt)
+            rows = [s for s in xt.screen() if s]
+            assert rows[-3:] == [' 12', 'Illegal function call in 20', 'Ok'], rows
+            xt.enter('print 5', ' 5')
+            if mode == 'ASCII':
+                xt.enter('save "autoexec",p')
+        saved = files(disk.read_bytes())[b'AUTOEXECBAS']
+        assert saved[0] == 254
+        if mode == 'ASCII':
+            source.write_bytes(saved)
+        else:
+            assert saved == source.read_bytes()
+    print('PASS ASCII and protected startup programs return to Ok after a BASIC error', flush=True)
+
+    # Damage just the startup file, leaving the system loader and both FATs consistent.
+    damaged = bytearray(disk.read_bytes())
+    entry = 3*SIZE+32
+    assert damaged[entry:entry+11] == b'AUTOEXECBAS'
+    cluster, = struct.unpack_from('<H', damaged, entry+26)
+    set_link(damaged, cluster, cluster)
+    disk.write_bytes(damaged)
+    with XT(work) as xt:
+        check_banner(xt)
+        rows = [s for s in xt.screen() if s]
+        assert rows[-2:] == ['Device I/O Error', 'Ok'], rows
+        xt.enter('print 7*9', ' 63')
+    assert disk.read_bytes() == damaged
+    print('PASS unreadable AUTOEXEC.BAS reports an error without rebooting', flush=True)
+
+
 def test_boot(work, disk):
     assert BOOT.read_bytes() == (ROOT/'build/rom/boot.bin').read_bytes()
     system = SYSTEM.read_bytes()
@@ -294,13 +398,15 @@ def test_init(work, disk):
             xt.expect('Erase all files on A:? Type YES:')
             xt.line('yes')
             xt.enter('print 11', ' 11')
+            xt.enter('system')
+            xt.enter('print 12', ' 12')
         blank = work/f'blank{size}.img'
         subprocess.run([sys.executable, ROOT/'tools/mkfat.py', blank,
                         '--boot', BOOT, '--size', str(size)], check=True)
         formatted = disk.read_bytes()
         assert formatted[:sectors*SIZE] == blank.read_bytes()[:sectors*SIZE]
         assert not files(formatted)
-    print('PASS SYS boots and INIT writes the shared loader on both sizes', flush=True)
+    print('PASS INIT on both sizes and SYSTEM without MBASIC.SYS', flush=True)
 
 
 def test_errors(work, disk):
@@ -333,17 +439,104 @@ def test_errors(work, disk):
     print('PASS duplicate opens, INIT guard, SYS protection and full disk preservation', flush=True)
 
 
-def test_reboot(work, disk):
+def test_reset(work, disk):
     disk.write_bytes(MASTER.read_bytes())
     with XT(work) as xt:
-        xt.enter('open "o",1,"reboot.txt"')
+        xt.line('10 print 77')
+        xt.enter('v=123')
+        xt.enter('date$="02/29/2000"')
+        xt.enter('open "o",1,"reset.txt"')
         xt.enter('write #1,17')
-        xt.line('system')
+        xt.enter('system')
+        xt.enter('list')
+        xt.enter('print v', ' 0')
+        xt.enter('print date$', '02-29-2000')
+    assert files(disk.read_bytes())[b'RESET   TXT'] == b'17\r\n\x1a'
+    print('PASS SYSTEM closes output and clears programs and variables', flush=True)
+
+
+def test_monitor(work, disk):
+    def vectors(xt):
+        xt.command('save vectors.bin bin 0:4 c')
+        return (work/'vectors.bin').read_bytes()
+
+    disk.write_bytes(MASTER.read_bytes())
+    with XT(work) as xt:
+        check_banner(xt)
+        xt.line('10 mon=777')
+        xt.enter('run')
+        xt.enter('mon 9', 'Syntax error')
+        xt.enter('def seg=&h1c00')
+        before = vectors(xt)
+        xt.line(' mon  ')
+        xt.expect('MON  1C00:0000   ? for help   Q for BASIC')
+        xt.line('?')
+        xt.expect('Q                   Return to BASIC')
+        # MOV AX,1234 / INC AX / MOV CS:[0010],AL / RETF
+        xt.line('e 0 b8 34 12 40 2e a2 10 00 cb')
+        xt.line('e 10 00')
+        xt.line('u 0 l 9')
+        xt.expect('1C00:0000 B83412        MOV AX,1234')
+        xt.line('g =0 3')
         rows = [s for s in xt.screen() if s]
-        assert '[Disk BASIC]' in rows[-5] and rows[-1] == 'Ok', rows
+        assert 'AX=1234' in rows[-4] and 'SP=4000' in rows[-4], rows
+        assert rows[-3].startswith('DS=1C00  ES=1C00  SS=1C00  CS=1C00  IP=0003'), rows
+        assert vectors(xt) != before
+        # Rejected execution addresses must leave the next T at INC AX.
+        for command in ('d 0 l 0', 'd 10 f', 'u 0 l 0', 't 0', 't =0 0', 'g =0 xyz'):
+            xt.line(command)
+            rows = [s for s in xt.screen() if s]
+            assert rows[-2].strip() == '^ Error' and rows[-1] == '-', rows
+        xt.line('t')
+        rows = [s for s in xt.screen() if s]
+        assert 'AX=1235' in rows[-5] and rows[-2].endswith('CS:0010=00'), rows
+        xt.line('v')
+        xt.expect('MON code    1A00:0000')
+        xt.expect('Target CS:IP 1C00:0004')
+        xt.line('q')
+        assert vectors(xt) == before
+        xt.enter('list', '10 MON=777')
+        xt.enter('print mon', ' 777')
+        xt.enter('bsave "inc.bin",0,9')
+        xt.enter('poke 0,0')
+        xt.enter('bload "inc.bin",0')
+        xt.enter('p=0:call p')
+        xt.enter('print peek(16)', ' 53')
+        xt.line('mon')
+        xt.line('d 0 l 9')
+        assert any('1C00:0000  B8 34 12 40 2E A2 10 00-CB' in s for s in xt.screen())
+        xt.line('q')
+        xt.enter('save "lock",p')
+        xt.enter('load "lock"')
+        xt.enter('mon', 'Illegal function call')
+    print('PASS MON edit, disassembly, breakpoint, trace, Q, BSAVE/BLOAD and CALL', flush=True)
+
+    configure(work, ram=640)
+    with XT(work) as xt:
+        xt.line('mon')
+        xt.line('e 0 90 cb')
+        xt.line('t')
+        rows = [s for s in xt.screen() if s]
+        assert 'SP=0000' in rows[-4] and 'CS=1C00  IP=0001' in rows[-3], rows
+        xt.line('q')
         xt.enter('print 5', ' 5')
-    assert files(disk.read_bytes())[b'REBOOT  TXT'] == b'17\r\n\x1a'
-    print('PASS SYSTEM closes output before rebooting', flush=True)
+        xt.line('mon')
+        xt.line('e fffe 90 40')
+        xt.line('u fffe ffff')
+        rows = [s for s in xt.screen() if s]
+        assert rows[-2].startswith('1C00:FFFF 40') and rows[-1] == '-', rows
+        # A full segment used to wrap the byte count to zero and stop
+        # after one instruction. Check progress without printing 32K lines.
+        xt.line('e 0 90 48')
+        xt.type_line('u 0 ffff')
+        for _ in range(10):
+            xt.command('c 100000')
+            if any(s.startswith('1C00:0001 48') for s in xt.screen()):
+                break
+        else:
+            raise AssertionError(xt.screen())
+    configure(work)
+    print('PASS MON full 64 KiB user segment on a 640 KiB PC', flush=True)
 
 
 def test_memory(work, disk):
@@ -377,18 +570,21 @@ def test_memory(work, disk):
 
 class DemoXT(XT):
     def ready(self):
+        self.wait_prompt('Ok')
+
+    def wait_prompt(self, prompt):
         # GLaBIOS uses a different keyboard loop from the IBM XT BIOS.
         for _ in range(120):
             self.command('c 100000')
             rows = [s for s in self.screen() if s]
-            if rows and rows[-1] == 'Ok' and any('Microsoft BASIC' in s for s in rows):
+            # XT checks the banner at boot. Later commands can scroll it off.
+            if rows and rows[-1] == prompt:
                 return
         raise AssertionError(rows)
 
 
 def test_demos(work):
-    # Exercise the two launchers independently. Only the selected floppy
-    # and, for the ROM demo, the BASIC ROM are installed alongside GLaBIOS.
+    # Exercise both launchers with GLaBIOS. Only the ROM demo has a BASIC ROM.
     for target, launcher in (('rom', 'rombasic'), ('sys', 'diskbasic')):
         folder = work/target/'pce'
         folder.mkdir(parents=True)
@@ -396,13 +592,20 @@ def test_demos(work):
             shutil.copy2(ROOT/'pce'/filename, folder)
         shutil.copytree(ROOT/'pce/rom', folder/'rom')
         is_sys = target == 'sys'
-        if is_sys:
-            image = ROOT/'build/sys/diskbasic.img'
-        else:
-            image = ROOT/'build/rom/rombasic.img'
-            shutil.copyfile(ROM, folder.parent/'mbasic.rom')
         disk = folder/f'{launcher}.img'
-        shutil.copyfile(image, disk)
+        if is_sys:
+            # A stale floppy beside the launcher must not shadow the build.
+            shutil.copyfile(MASTER, disk)
+            disk = folder.parent/'build/sys/diskbasic.img'
+            disk.parent.mkdir(parents=True)
+            # Use a fresh demo counter without running a user's AUTOEXEC.BAS.
+            assert files((ROOT/'build/sys/diskbasic.img').read_bytes())[SYSNAME] == SYSTEM.read_bytes()
+            subprocess.run([sys.executable, ROOT/'tools/mkfat.py', disk, '--size', '720',
+                            '--boot', BOOT, '--system', SYSTEM, '--demo', ROOT/'pce/diskdemo.bas'],
+                           check=True)
+        else:
+            shutil.copyfile(ROOT/'build/rom/rombasic.img', disk)
+            shutil.copyfile(ROM, folder.parent/'mbasic.rom')
         original = files(disk.read_bytes())
         assert (SYSNAME in original) == is_sys
         assert b'DEMO    BAS' in original
@@ -416,7 +619,22 @@ def test_demos(work):
             else:
                 record = f'{count}\r\n\x1a'.encode()
             assert files(disk.read_bytes()) == {**original, b'DEMO    DAT': record}
-        print(f'PASS {launcher} with only {launcher}.img and a persistent counter', flush=True)
+        print(f'PASS {launcher} boots the expected floppy and persists the counter', flush=True)
+        if is_sys:
+            with DemoXT(folder, [f'./{launcher}', '-t', 'null']) as xt:
+                xt.type_line('mon')
+                xt.wait_prompt('-')
+                xt.expect('MON  1C00:0000   ? for help   Q for BASIC')
+                xt.line('q')
+                xt.enter('load "demo"')
+                xt.enter('save "autoexec.bas"')
+                xt.enter('system')
+            assert files(disk.read_bytes())[b'DEMO    DAT'] == record
+            with DemoXT(folder, [f'./{launcher}', '-t', 'null']) as xt:
+                xt.expect('  Visit number 3')
+            assert files(disk.read_bytes())[b'DEMO    DAT'] == struct.pack(
+                '<h14s', 3, b'DISK BASIC    ') + bytes(112)
+            print('PASS GLaBIOS MON, Q, SYSTEM and boot-only AUTOEXEC.BAS', flush=True)
 
 
 def run(work):
@@ -425,7 +643,8 @@ def run(work):
     (work/'b.img').write_bytes((ROOT/'build/rom/rombasic.img').read_bytes())
     test_directory(work, disk, MASTER.read_bytes())
     for test in (test_append, test_files, test_names, test_random, test_gap, test_large, test_programs,
-                 test_boot, test_init, test_errors, test_reboot, test_memory):
+                 test_autoexec, test_startfiles, test_boot, test_init, test_errors, test_reset,
+                 test_monitor, test_memory):
         test(work, disk)
     test_demos(work)
 

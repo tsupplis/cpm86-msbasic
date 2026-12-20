@@ -1545,19 +1545,20 @@ RESETX:
 	RET	
 
 
-; SYSTEM - Exit BASIC
+; SYSTEM - NEW in Disk BASIC, exit to the OS otherwise
 
 	PUBLIC	SYSTEM,SYSTME
 
 
 SYSTEM:
+IF SYSBAS
+	EXTRN	SCRATH:NEAR,CMDERR:NEAR
+	JMP	SCRATH		;use NEW's syntax check and cleanup
+SYSTME:	JMP	CMDERR		;fatal initialization error only
+ELSE
 	JNZ	RESETX		;If wasn't EOS
 	CALL	CLSALL		;Close all files
 SYSTME:
-IF SYSBAS
-	INT	19H		;bootstrap again after closing files
-	JMP	SYSTME
-ELSE
 EXTRN	GIOTRM:NEAR
 	CALL	GIOTRM		;call device termination routines
 IF	CPM86

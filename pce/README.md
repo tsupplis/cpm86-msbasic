@@ -13,6 +13,9 @@ Both XT configurations use GLaBIOS and boot to `Ok`. The banner identifies
 the interpreter. `[ROM BASIC]` runs from `mbasic.rom`. `[Disk BASIC]` runs
 from `MBASIC.SYS` on its own floppy and requires no BASIC ROM.
 
+Disk BASIC uses `build/sys/diskbasic.img` in a source checkout and the
+floppy beside the launcher in the archive. Back up files before rebuilding.
+
 ## Try either floppy
 
 ```basic
@@ -30,6 +33,51 @@ Restart PCE and run the same command again. You should see `Visit number 2`.
 Type `LIST` to see how the program works.
 
 <img src="images/rombasic.png" width="640" height="400" alt="GLaBIOS booting ROM BASIC on an XT and reading visit number 2 from the FAT12 floppy">
+
+## Start the demo automatically in Disk BASIC
+
+If `AUTOEXEC.BAS` is unused, save a copy of the demo and restart PCE.
+
+```basic
+LOAD "DEMO"
+SAVE "AUTOEXEC.BAS"
+```
+
+Disk BASIC runs `A:AUTOEXEC.BAS` once per boot. Hold **Shift** during
+boot until `Ok` to skip it. To stop automatic startup, rename the copy
+with `NAME "AUTOEXEC.BAS" AS "START.BAS"` if `START.BAS` is unused.
+`SYSTEM` works like `NEW` and closes open files. ROM BASIC ignores `AUTOEXEC.BAS`.
+
+## Disk BASIC monitor
+
+Type `MON` at `Ok`. Use `?` for help, `V` for the memory map and `Q` to return.
+The monitor starts with CS, DS, ES and SS at `1C00h`. User code and its
+stack share 16 KiB on a 128 KiB PC, up to 64 KiB with 176 KiB or more.
+
+Enter these bytes in hex, disassemble them and stop before `INC AX`.
+`T` steps from AX=1234 to AX=1235.
+
+```text
+E 0 B8 34 12 40 2E A2 10 00 CB
+U 0 L 9
+G =0 3
+T
+Q
+```
+
+Back in BASIC, `CALL` uses the segment selected by `DEF SEG`. DS and SS
+still belong to BASIC. The routine stores AL at CS:0010 and returns
+with `RETF`. `PEEK` prints 53.
+
+```basic
+DEF SEG=&H1C00
+P=0:CALL P
+PRINT PEEK(16)
+DEF SEG
+```
+
+With `DEF SEG=&H1C00`, use `BSAVE "INC.BIN",0,9` and `BLOAD "INC.BIN",0`
+to save and reload the routine.
 
 ## Save a program
 

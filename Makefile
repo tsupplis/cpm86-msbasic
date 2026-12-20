@@ -48,7 +48,7 @@ MODS := $(subst gio86,romchk2 gio86,$(MODS))
 endif
 
 ifeq ($(TARGET),sys)
-MODS := $(filter-out oemio biboot,$(MODS)) sysfile sysclock fatinit fatvol fatboot romio romboot
+MODS := $(filter-out oemio biboot,$(MODS)) sysfile sysclock sysmon fatinit fatvol fatboot romio romboot
 endif
 
 INCS    = oem bintrp ibmres gio86u msdosu cfg
@@ -61,23 +61,21 @@ STAGED  = $(addprefix $(BLD)/,$(addsuffix .asm,$(MODS)) $(addsuffix .inc,$(INCS)
 .SECONDARY:
 
 .PHONY: rom sys
-# Each checkout gets two independent, writable demo disks. Seed each
-# disk only once, so rebuilding cannot replace a user's files.
+# ROM BASIC loads the interpreter separately from the writable floppy.
 rom:
 	$(MAKE) --no-print-directory TARGET=rom build/rom/mbasic.rom build/rom/rombasic.img
 	test -e pce/rombasic.img || cp -n build/rom/rombasic.img pce/rombasic.img
 
 sys:
 	$(MAKE) --no-print-directory TARGET=sys build/sys/mbasic.img build/sys/diskbasic.img
-	test -e pce/diskbasic.img || cp -n build/sys/diskbasic.img pce/diskbasic.img
 
 $(BLD)/rombasic.img: $(BLD)/boot.bin pce/romdemo.bas tools/mkfat.py
 	python3 tools/mkfat.py --boot $< --size 320 --demo pce/romdemo.bas $@.new
 	mv $@.new $@
 
-# The plain SYS boot master omits the demo.
-$(BLD)/diskbasic.img: pce/diskdemo.bas
-$(BLD)/mbasic.img $(BLD)/diskbasic.img: $(BLD)/mbasic.sys $(BLD)/boot.bin tools/mkfat.py
+# The launcher writes to the build image. Package a fresh demo from the same inputs.
+$(BLD)/diskbasic.img build/dist/pce/diskbasic.img: pce/diskdemo.bas
+$(BLD)/mbasic.img $(BLD)/diskbasic.img build/dist/pce/diskbasic.img: $(BLD)/mbasic.sys $(BLD)/boot.bin tools/mkfat.py
 	python3 tools/mkfat.py --boot $(BLD)/boot.bin --system $(BLD)/mbasic.sys --size 720 \
 	    $(if $(filter diskbasic.img,$(@F)),--demo pce/diskdemo.bas) $@.new
 	mv $@.new $@
@@ -259,9 +257,10 @@ dist: all rom sys
 	cp ref/mbas521.com ref/obas451.com build/dist/
 	mkdir -p build/dist/pce/rom build/dist/pce/images
 	cp pce/images/rombasic.png build/dist/pce/images/
-	cp pce/rombasic.cfg pce/diskbasic.cfg pce/rombasic pce/diskbasic pce/README.md build/dist/pce/
+	cp pce/rombasic.cfg pce/rombasic pce/diskbasic pce/README.md build/dist/pce/
+	sed 's|"../build/sys/diskbasic.img"|"diskbasic.img"|' pce/diskbasic.cfg > build/dist/pce/diskbasic.cfg
 	cp build/rom/rombasic.img build/dist/pce/rombasic.img
-	cp build/sys/diskbasic.img build/dist/pce/diskbasic.img
+	$(MAKE) --no-print-directory TARGET=sys build/dist/pce/diskbasic.img
 	cp pce/rom/glabios-5160-0.4.2.rom pce/rom/LICENSE.md build/dist/pce/rom/
 	cd build/dist && zip -qr ../mbasic.zip *
 	unzip -l build/mbasic.zip
