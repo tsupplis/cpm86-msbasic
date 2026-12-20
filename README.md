@@ -55,10 +55,13 @@ Related work includes [GW-BASIC for MS-DOS 4](https://github.com/tsupplis/msdos4
 | Concurrent CP/M-86 1.0 and 3.1, Concurrent DOS 3.2, 4.1 and XM 6.21 | Same BDOS clock interface |
 | DOS Plus 1.2 | Minute-resolution clock writes |
 | CP/M-86 Plus | Requires BDOS 105/104 for clock support. Untested. |
-| DOS and CP/M-86 on 8086/8088 | No direct BIOS, video or port access by the interpreter |
+| DOS and CP/M-86 on 8086/8088 | Console, printer, files and clock use DOS or BDOS. No IBM PC BIOS required. |
 | Standalone IBM XT ROM | BIOS console and FAT12 on A: |
 | Standalone IBM XT Disk BASIC | 128 KiB RAM, BIOS console and FAT12 on A: and B: |
 | emu2-cpm86 | DOS and CP/M-86 reference and parity tests |
+
+Programs that access ports, hardware addresses or machine-specific routines
+depend on the target machine.
 
 **CP/M file lengths.** `LOF` counts bytes, including the final Ctrl-Z, on
 Personal CP/M 2.0, Concurrent CP/M-86 3.1, Concurrent DOS and DOS Plus 1.2.
@@ -128,8 +131,11 @@ The new boot sector tries `MBASIC.SYS` first, then ROM BASIC.
 
 `MBASIC.SYS` boots from A: without DOS or a BASIC ROM.
 It runs `AUTOEXEC.BAS` at boot. Hold **Shift** to skip it.
-`SYSTEM` acts like `NEW`. At `Ok`, [`MON`](pce/README.md#disk-basic-monitor)
-opens the 8086 monitor. `Q` returns to BASIC.
+`SYSTEM` acts like `NEW`. The built-in text statements `CLS`, `COLOR` and
+`LOCATE` are specific to Disk BASIC. Try [`RUN "MANDEL"`](pce/README.md#disk-basic-console).
+
+At `Ok`, [`MON`](pce/README.md#disk-basic-monitor) opens the 8086 monitor.
+`L` and `W` exchange files with `BSAVE` and `BLOAD`. `Q` returns to BASIC.
 
 <p align="center">
 <img src="pce/images/sysmon.png" alt="Disk BASIC in PCE with MON displaying memory at 1C00:0000" width="752">

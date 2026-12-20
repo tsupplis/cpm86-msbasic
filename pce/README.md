@@ -16,6 +16,9 @@ from `MBASIC.SYS` on its own floppy and requires no BASIC ROM.
 Disk BASIC uses `build/sys/diskbasic.img` in a source checkout and the
 floppy beside the launcher in the archive. Back up files before rebuilding.
 
+On Disk BASIC, type **`RUN "WINDOW"`** for the demo menu. Press **H** for
+help, **1–5** to run a sample, or **Q** to quit.
+
 ## Try either floppy
 
 ```basic
@@ -33,6 +36,28 @@ Restart PCE and run the same command again. You should see `Visit number 2`.
 Type `LIST` to see how the program works.
 
 <img src="images/rombasic.png" width="640" height="400" alt="GLaBIOS booting ROM BASIC on an XT and reading visit number 2 from the FAT12 floppy">
+
+## Disk BASIC console
+
+`CLS`, `COLOR` and `LOCATE` are built in. Try this at `Ok` or in a program.
+
+```basic
+COLOR 14,1:CLS
+LOCATE 3,5:PRINT "HELLO"
+COLOR 7,0
+```
+
+`LOCATE row,column` starts at 1,1. The optional third argument hides
+(`0`) or shows (`1`) the cursor. `COLOR foreground,background` uses
+0–15 for text, 16–31 for blinking text and 0–7 for the background.
+Omitted fields keep their values. `COLOR` alone restores gray on black.
+
+| Run | Program |
+|---|---|
+| `RUN "MANDEL"` | Draw a Mandelbrot set with colored CP437 blocks. |
+| `RUN "NOTES"` | Edit a 60-character note in a CP437 frame. E edits, Enter saves to `NOTES.DAT`, Esc cancels and Q quits. |
+| `RUN "MAZE"` | Generate a maze. Try `8,6` for width and length. |
+| `RUN "HAMURS"` | Manage an ancient city. Answer `NO` to stay in office. |
 
 ## Start the demo automatically in Disk BASIC
 
@@ -79,6 +104,96 @@ DEF SEG
 With `DEF SEG=&H1C00`, use `BSAVE "INC.BIN",0,9` and `BLOAD "INC.BIN",0`
 to save and reload the routine.
 
+### Read and write files
+
+Addresses and lengths are hexadecimal. File transfers stay in the available
+RAM at `1C00h`. Use a literal 8.3 name, optionally prefixed by `A:` or `B:`.
+
+| MON command | Effect |
+|---|---|
+| `W INC.BIN 0 L 9` | Write nine bytes from offset 0 as a `BSAVE` file. Replaces an existing file. |
+| `W INC.BIN 0 8` | Write the same bytes using an inclusive end offset. |
+| `L INC.BIN` | Load at the address in the header. |
+| `L INC.BIN 100` | Load the same bytes at `1C00:0100`. |
+
+`L` takes the length from the header. Disk errors return to BASIC.
+
+<img src="images/sysmon.png" width="752" alt="Disk BASIC monitor in PCE displaying memory at 1C00:0000">
+
+## Loadable assembly examples
+
+Both extensions load at `1C00:0000`. Loading one replaces the other.
+
+### Pop-up window
+
+[`WINDOW.BAS`](window.bas) uses [window.asm](window.asm) to save the text
+and colors under the help panel. Press any key to restore the menu.
+The two calls below open and close one window on BIOS page zero.
+
+```basic
+10 DEF SEG=&H1C00:BLOAD "WINDOW.BIN",0
+20 SHOW%=0:HIDE%=3
+30 R%=6:C%=17:H%=11:W%=48:A%=&H1F
+40 CALL SHOW%(R%,C%,H%,W%,A%)
+50 COLOR 15,1:LOCATE 8,20:PRINT "Press a key";
+60 IF INKEY$="" THEN 60
+70 CALL HIDE%:COLOR 7,0:DEF SEG
+```
+
+Coordinates start at 1. Height and width include the frame, with a
+minimum of 3 each. The last argument is the text attribute. Allow up
+to 4,000 bytes after the code for saved screen cells.
+
+### BIOS calls
+
+`RUN "BIOS"` loads `BIOS.BIN` and calls four [BIOS routines](bios.asm).
+Press a key, then type a name and press Enter. [BIOS.BAS](bios.bas) shows
+the calling convention. The console demos above run without this file.
+
+| Offset | BASIC call | Result |
+|---|---|---|
+| 0 | `KBD%=0:CALL KBD%(K%)` | Wait for one ASCII key without echo. |
+| 3 | `TXT%=3:S$=SPACE$(24):CALL TXT%(S$)` | Read up to 24 characters with echo and Backspace. Allocate a fresh string for each call. |
+| 6 | `WIPE%=6:CALL WIPE%` | Clear the screen through the BIOS. |
+| 9 | `MOVE%=9:R%=4:C%=12:CALL MOVE%(R%,C%)` | Position the cursor at row 4, column 12. |
+
+### Edit and test the extension in MON
+
+Start `MON` at `Ok`. Load the extension and inspect the clear routine.
+At `0081`, `B7 07` sets the fill attribute to gray on black. Change the
+second byte to white on blue and verify `MOV BH,1F`.
+
+```text
+L BIOS.BIN
+U 74 91
+E 82 1F
+U 81 82
+```
+
+The routine returns with `RETF`, so test it with a far call. Enter a
+temporary `CALL 1C00:0006` at `0100` and stop at the following `NOP`.
+The screen should turn blue and the register display should show `IP=0105`.
+
+```text
+E 100 9A 06 00 00 1C 90
+G =100 105
+W BLUE.BIN 0 L C0
+Q
+```
+
+The supplied extension occupies `C0` hex bytes (192 decimal). Saving
+only that range excludes the test call and leaves `BIOS.BIN` intact.
+At `Ok`, load and call the edited copy.
+
+```basic
+DEF SEG=&H1C00
+BLOAD "BLUE.BIN",0
+WIPE%=6:CALL WIPE%
+DEF SEG
+```
+
+Use `COLOR 7,0:CLS` to restore the normal screen.
+
 ## Save a program
 
 ```basic
@@ -123,7 +238,7 @@ CLOSE
 ## Initializing a disk
 
 Use `INIT` for a 320 KiB floppy or `INIT 720` for a 720 KiB floppy.
-**Confirming with `YES` erases everything on A:, including
+**Typing `YES` erases everything on A:, including
 `MBASIC.SYS` on a system disk.** The new boot sector looks for
 `MBASIC.SYS`, then asks the BIOS to start ROM BASIC if loading fails.
 To boot without a BASIC ROM, copy the supplied `mbasic.sys` into the

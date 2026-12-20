@@ -1,7 +1,10 @@
 ; IBM BIOS teletype and keyboard. CONPOL consumes one ASCII character.
+include cfg.inc
 CSEG SEGMENT BYTE PUBLIC 'CODESG'
 assume cs:CSEG
-public CONOUT,CONKEY,CONPOL,LSTOUT
+public CONKEY,CONPOL,LSTOUT
+ife SYSBAS
+public CONOUT
 CONOUT:
         push ax
         push bx
@@ -13,6 +16,7 @@ CONOUT:
         pop bx
         pop ax
         ret
+endif
 CONKEY:
         xor ah,ah
         int 16h

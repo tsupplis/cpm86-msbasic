@@ -88,7 +88,7 @@ class XT:
         keys = {'"': '+shift apostrophe -shift', ' ': 'space', '*': '+shift 8 -shift',
                 '.': 'period', ',': 'comma', '=': 'equal', '$': '+shift 4 -shift',
                 '#': '+shift 3 -shift', ':': '+shift semicolon -shift',
-                '+': '+shift equal -shift', ';': 'semicolon', '-': 'minus',
+                '+': '+shift equal -shift', ';': 'semicolon', '-': 'minus', '%': '+shift 5 -shift',
                 '/': 'slash', '&': '+shift 7 -shift', '?': '+shift slash -shift',
                 '(': '+shift 9 -shift', ')': '+shift 0 -shift', '\n': 'return'}
         for char in command + '\n':

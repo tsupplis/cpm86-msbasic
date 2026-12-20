@@ -48,7 +48,7 @@ MODS := $(subst gio86,romchk2 gio86,$(MODS))
 endif
 
 ifeq ($(TARGET),sys)
-MODS := $(filter-out oemio biboot,$(MODS)) sysfile sysclock sysmon fatinit fatvol fatboot romio romboot
+MODS := $(filter-out oemio biboot,$(MODS)) sysfile sysclock sysvideo sysmon fatinit fatvol fatboot romio romboot
 endif
 
 INCS    = oem bintrp ibmres gio86u msdosu cfg
@@ -74,11 +74,23 @@ $(BLD)/rombasic.img: $(BLD)/boot.bin pce/romdemo.bas tools/mkfat.py
 	mv $@.new $@
 
 # The launcher writes to the build image. Package a fresh demo from the same inputs.
-$(BLD)/diskbasic.img build/dist/pce/diskbasic.img: pce/diskdemo.bas
+SYS_DEMOS = pce/bios.bas pce/window.bas pce/notes.bas pce/mandel.bas pce/maze.bas pce/hamurs.bas
+SYS_EXTENSIONS = $(BLD)/bios $(BLD)/window
+SYS_EXAMPLES = $(addsuffix .bin,$(SYS_EXTENSIONS)) $(SYS_DEMOS)
+$(BLD)/diskbasic.img build/dist/pce/diskbasic.img: pce/diskdemo.bas $(SYS_EXAMPLES)
 $(BLD)/mbasic.img $(BLD)/diskbasic.img build/dist/pce/diskbasic.img: $(BLD)/mbasic.sys $(BLD)/boot.bin tools/mkfat.py
-	python3 tools/mkfat.py --boot $(BLD)/boot.bin --system $(BLD)/mbasic.sys --size 720 \
-	    $(if $(filter diskbasic.img,$(@F)),--demo pce/diskdemo.bas) $@.new
+	python3 tools/mkfat.py $@.new --boot $(BLD)/boot.bin --system $(BLD)/mbasic.sys --size 720 \
+	    $(if $(filter diskbasic.img,$(@F)),--demo pce/diskdemo.bas --examples $(SYS_EXAMPLES))
 	mv $@.new $@
+
+$(addsuffix .asm,$(SYS_EXTENSIONS)): $(BLD)/%.asm: pce/%.asm | $(BLD)
+	$(UNIX2DOS) -q -n $< $@
+
+$(addsuffix .exe,$(SYS_EXTENSIONS)): $(BLD)/%.exe: $(BLD)/%.obj
+	cd $(BLD) && $(PTY) $(LINK) '$*,$*,$*;'
+
+$(addsuffix .bin,$(SYS_EXTENSIONS)): $(BLD)/%.bin: $(BLD)/%.exe tools/mkbsave.py
+	python3 tools/mkbsave.py $< $@
 
 $(BLD)/mbasic.rom $(BLD)/mbasic.sys: $(BLD)/boot.bin
 $(BLD)/mbasic.rom $(BLD)/mbasic.sys $(BLD)/boot.bin: $(BLD)/mbasic86.exe tools/mkrom.py
@@ -256,8 +268,9 @@ dist: all rom sys
 	cp ref/mbasic86.cmd build/dist/mbas522.cmd
 	cp ref/mbas521.com ref/obas451.com build/dist/
 	mkdir -p build/dist/pce/rom build/dist/pce/images
-	cp pce/images/rombasic.png build/dist/pce/images/
+	cp pce/images/rombasic.png pce/images/sysmon.png build/dist/pce/images/
 	cp pce/rombasic.cfg pce/rombasic pce/diskbasic pce/README.md build/dist/pce/
+	cp pce/bios.asm pce/window.asm pce/diskdemo.bas pce/romdemo.bas $(SYS_DEMOS) build/dist/pce/
 	sed 's|"../build/sys/diskbasic.img"|"diskbasic.img"|' pce/diskbasic.cfg > build/dist/pce/diskbasic.cfg
 	cp build/rom/rombasic.img build/dist/pce/rombasic.img
 	$(MAKE) --no-print-directory TARGET=sys build/dist/pce/diskbasic.img

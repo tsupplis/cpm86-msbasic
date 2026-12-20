@@ -568,6 +568,195 @@ def test_memory(work, disk):
     print('PASS leap date, midnight rollover and BSAVE/BLOAD', flush=True)
 
 
+def test_video(work, disk):
+    disk.write_bytes(MASTER.read_bytes())
+    with XT(work) as xt:
+        xt.line('10 color 14,1:cls:locate 3,5:print "hello"')
+        xt.line('20 color ,2:locate 7,6*2:print pos(0)')
+        xt.enter('save "screen"')
+        xt.enter('new')
+        xt.line('run "screen"')
+        rows = xt.screen()
+        assert rows[2] == '    hello' and rows[6] == '            12' and rows[7] == 'Ok', rows
+        cells = (work/'screen.bin').read_bytes()
+        assert cells[:2] == b' \x1e' and cells[2*(2*80+4):][:2] == b'h\x1e'
+        assert cells[2*(6*80+12):][:2] == b'1\x2e'
+        xt.line('list')
+        xt.expect('10 COLOR 14,1:CLS:LOCATE 3,5:PRINT "hello"')
+        for command in ('locate 0,1', 'locate 26,1', 'locate 1,81', 'locate ,,2',
+                        'color 32', 'color ,8', 'color ,,16'):
+            xt.enter(command, 'Illegal function call')
+        # A full row must advance exactly once, with or without a trailing CR/LF.
+        for command in ('print "a";"b";', 'print "a":print "b"'):
+            xt.line('cls:locate 3,80:' + command)
+            rows = xt.screen()
+            assert rows[2:5] == [' '*79 + 'a', 'b', 'Ok'], rows
+        xt.line('width 40:cls:locate 3,40:print "a";"b";')
+        rows = xt.screen()
+        assert rows[2:5] == [' '*39 + 'a', 'b', 'Ok'], rows
+        xt.enter('width 80')
+        xt.enter('color 7,0')
+    print('PASS CLS, COLOR and LOCATE, margins, attributes, POS and tokenized round trip', flush=True)
+
+
+def test_hamurs(work):
+    with XT(work) as xt:
+        def answer(text, prompt):
+            xt.line(text)
+            rows = [row for row in xt.screen() if row]
+            assert rows[-1] == prompt, rows
+
+        abdicate = 'DO YOU WISH TO ABDICATE?'
+        answer('run "hamurs"', abdicate)
+        answer('maybe', abdicate)
+        answer('no', 'BUY?')
+        answer('-1', 'BUY?')
+        answer('0', 'SELL?')
+        answer('0', 'BUSHELS FOR FOOD?')
+        answer('2800', 'ACRES TO PLANT?')
+        answer('999', 'ACRES TO PLANT?')
+        answer('1', 'ACRES TO PLANT?')
+        answer('0', abdicate)
+        xt.expect('RATS DESTROYED  0  BUSHELS,  0  BUSHELS IN STORE')
+        answer('yes', 'Ok')
+    print('PASS HAMURS retries invalid answers and checks seed before planting', flush=True)
+
+
+def test_examples(work, disk):
+    # Rebuild an isolated floppy. The writable demo may hold a user startup file.
+    samples = [ROOT/'pce'/f'{name}.bas' for name in ('bios', 'window', 'notes', 'mandel', 'maze', 'hamurs')]
+    extensions = [ROOT/'build/sys/bios.bin', ROOT/'build/sys/window.bin']
+    image = work/'samples.img'
+    subprocess.run([sys.executable, ROOT/'tools/mkfat.py', image, '--size', '720',
+                    '--system', SYSTEM, '--demo', ROOT/'pce/diskdemo.bas',
+                    '--examples', *extensions, *samples], check=True, timeout=10)
+    original = files(image.read_bytes())
+    built = files((ROOT/'build/sys/diskbasic.img').read_bytes())
+    for name, data in original.items():
+        assert built.get(name) == data, name
+    disk.write_bytes(image.read_bytes())
+    test_hamurs(work)
+    with XT(work) as xt:
+        xt.line('run "bios"')
+        assert xt.screen()[3] == '           Press one key'
+        xt.command('key z')
+        xt.ready()
+        assert xt.screen()[5] == '           Your name'
+        xt.command('key x')
+        xt.command('c 100000')
+        xt.command('key backspace')
+        xt.ready()
+        xt.line('ada')
+        xt.expect('           Press one key z')
+        xt.expect('Hello, ada')
+    print('PASS BIOS.BIN character and line input, backspace, clear and positioning', flush=True)
+
+    # Exercise the documented edit on a copy, then use it from BASIC.
+    with XT(work) as xt:
+        xt.enter('def seg=&h1c00')
+        xt.line('mon')
+        xt.line('l bios.bin')
+        xt.line('u 81 82')
+        xt.expect('1C00:0081 B707          MOV BH,07')
+        xt.line('e 82 1f')
+        xt.line('e 100 9a 06 00 00 1c 90')
+        xt.line('g =100 105')
+        rows = [s for s in xt.screen() if s]
+        assert 'CS=1C00  IP=0105' in rows[-3] and rows[-1] == '-', rows
+        assert (work/'screen.bin').read_bytes()[-2:] == b' \x1f'
+        xt.line('w blue.bin 0 l c0')
+        xt.line('e 82 07')
+        xt.line('q')
+        xt.enter('bload "blue.bin",0')
+        xt.enter('print peek(130)', ' 31')
+        xt.line('wipe%=6:call wipe%')
+        assert xt.screen()[0] == 'Ok' and (work/'screen.bin').read_bytes()[-2:] == b' \x1f'
+        xt.enter('bsave "test.bin",0,192')
+        xt.line('mon')
+        xt.line('l test.bin 200')
+        xt.line('w copy.bin 200 2bf')
+        xt.line('l demo.bas')
+        xt.expect('Bad BSAVE file')
+        for command in ('l test.bin 3fff', 'w blue.bin 3fff l 2'):
+            xt.line(command)
+            assert [s for s in xt.screen() if s][-2:] == ['Outside user RAM', '-']
+        xt.line('l missing.bin')
+        xt.expect('File not found')
+        xt.enter('print 5', ' 5')
+    saved = files(disk.read_bytes())
+    blue = bytearray(original[b'BIOS    BIN'])
+    blue[7+0x82] = 0x1f
+    assert saved[b'BLUE    BIN'] == saved[b'TEST    BIN'] == blue
+    struct.pack_into('<H', blue, 3, 0x200)
+    assert saved[b'COPY    BIN'] == blue
+    assert all(saved[name] == data for name, data in original.items())
+    print('PASS MON L/W, BIOS edit, far call, BLOAD/BSAVE, relocation and bounds', flush=True)
+
+    def wait_text(xt, text):
+        for _ in range(80):
+            xt.command('c 200000')
+            rows = xt.screen()
+            if any(text in row for row in rows):
+                return rows
+        raise AssertionError(rows)
+
+    with XT(work) as xt:
+        xt.type_line('run "window"')
+        wait_text(xt, '[Q] Quit')
+        menu = (work/'screen.bin').read_bytes()
+        xt.command('key h')
+        rows = wait_text(xt, 'restore the screen.')
+        assert rows[5] == ' '*16 + '╔' + '═'*46 + '╗', rows
+        xt.command('key space')
+        for _ in range(80):
+            xt.command('c 200000')
+            rows = xt.screen()
+            if (work/'screen.bin').read_bytes() == menu:
+                break
+        else:
+            raise AssertionError(rows)
+        xt.command('key 1')
+        wait_text(xt, 'FLOPPY NOTEPAD')
+        wait_text(xt, '[Q] Quit')
+        xt.command('key q')
+        xt.ready()
+        xt.expect('Ok')
+    print('PASS WINDOW popup restores every character and attribute, then launches NOTES', flush=True)
+
+    for visit in range(2):
+        with XT(work) as xt:
+            xt.type_line('run "notes"')
+            rows = wait_text(xt, '[Q] Quit')
+            assert rows[4] == ' '*7 + '╔' + '═'*62 + '╗', rows
+            if not visit:
+                xt.command('key e')
+                wait_text(xt, '[Esc] Cancel')
+                xt.type_line('hello')
+                rows = wait_text(xt, '[Q] Quit')
+            assert rows[8][9:14] == 'hello', rows
+            xt.command('key q')
+            xt.ready()
+            assert xt.screen()[0] == 'Ok'
+    assert files(disk.read_bytes())[b'NOTES   DAT'] == b'hello'.ljust(60) + bytes(68)
+    print('PASS NOTES CP437 frame, INKEY$, save and read after reboot', flush=True)
+
+    with XT(work) as xt:
+        xt.type_line('run "mandel"')
+        for _ in range(80):
+            xt.command('c 1000000')
+            rows = xt.screen()
+            if rows[23] == 'Ok':
+                break
+        else:
+            raise AssertionError(rows)
+        cells = (work/'screen.bin').read_bytes()
+        for row in range(2, 23):
+            assert rows[row] == ' ' + '█'*78, rows
+            assert cells[160*row:160*(row+1)] == cells[160*(24-row):160*(25-row)]
+        assert len(set(cells[160*2+1:160*23:2])) >= 10
+    print('PASS MANDEL completes with 21 mirrored color rows', flush=True)
+
+
 class DemoXT(XT):
     def ready(self):
         self.wait_prompt('Ok')
@@ -644,7 +833,7 @@ def run(work):
     test_directory(work, disk, MASTER.read_bytes())
     for test in (test_append, test_files, test_names, test_random, test_gap, test_large, test_programs,
                  test_autoexec, test_startfiles, test_boot, test_init, test_errors, test_reset,
-                 test_monitor, test_memory):
+                 test_monitor, test_memory, test_video, test_examples):
         test(work, disk)
     test_demos(work)
 

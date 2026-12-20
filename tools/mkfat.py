@@ -1,10 +1,11 @@
 """Create a 320/720 KiB FAT12 floppy, optionally carrying MBASIC.SYS."""
 import argparse
 from pathlib import Path
+import re
 import struct
 
 
-def create(path, size=320, boot=None, system=None, demo=None, autoexec=None):
+def create(path, size=320, boot=None, system=None, demo=None, autoexec=None, examples=()):
     if autoexec is not None and system is None:
         raise ValueError('--autoexec requires --system')
     media, spf, spt = {320: (0xff, 1, 8), 720: (0xf9, 3, 9)}[size]
@@ -32,17 +33,28 @@ def create(path, size=320, boot=None, system=None, demo=None, autoexec=None):
                 data[:1] != b'\xe9' or data[3:7] != b'MB86' or sum(data) & 255):
             raise ValueError('Invalid MBASIC.SYS')
         entries.append((b'MBASIC  SYS', 7, data))
-    for name, program in ((b'DEMO    BAS', demo), (b'AUTOEXECBAS', autoexec)):
+    programs = [(b'DEMO    BAS', demo), (b'AUTOEXECBAS', autoexec)]
+    for example in examples:
+        filename = example.name.upper()
+        if not re.fullmatch(r'[A-Z0-9_]{1,8}\.(BAS|BIN)', filename):
+            raise ValueError(f'Expected an 8.3 BASIC example or binary: {filename}')
+        stem, ext = filename.split('.')
+        programs.append((f'{stem:8}{ext}'.encode('ascii'), example))
+    for name, program in programs:
         if program is None:
             continue
+        if any(entry[0] == name for entry in entries):
+            raise ValueError(f'Duplicate filename: {program}')
         data = Path(program).read_bytes()
-        if not data.startswith((b'\xff', b'\xfe')):
+        if name.endswith(b'BAS') and not data.startswith((b'\xff', b'\xfe')):
             # Only CR and LF end BASIC lines. Preserve literal control
             # characters and any record padding after the DOS EOF marker.
             text, _, padding = data.partition(b'\x1a')
             data = b'\r\n'.join(text.splitlines()) + b'\r\n\x1a' + padding
         entries.append((name, 0x20, data))
 
+    if len(entries) > 112:
+        raise ValueError('Too many files for the root directory')
     root = 512 + 2 * len(fat)
     first = 2
     for index, (name, attr, data) in enumerate(entries):
@@ -56,7 +68,7 @@ def create(path, size=320, boot=None, system=None, demo=None, autoexec=None):
             word, = struct.unpack_from('<H', fat, pos)
             struct.pack_into('<H', fat, pos, word | (link << (4 * (cluster & 1))))
         struct.pack_into('<11sB12xHHI', image, root + 32*index,
-                         name, attr, 0x21, first, len(data))
+                         name, attr, 0x21, first if data else 0, len(data))
         image[start:start+len(data)] = data
         first = last + 1
     image[512:512+len(fat)] = fat
@@ -73,8 +85,9 @@ if __name__ == '__main__':
     parser.add_argument('--system', type=Path, help='install MBASIC.SYS in the root directory')
     parser.add_argument('--demo', type=Path, help='include a tokenized or ASCII demo as DEMO.BAS')
     parser.add_argument('--autoexec', type=Path, help='install AUTOEXEC.BAS for Disk BASIC (requires --system)')
+    parser.add_argument('--examples', nargs='+', type=Path, default=[], help='copy .BAS and .BIN examples')
     args = parser.parse_args()
     try:
-        create(args.path, args.size, args.boot, args.system, args.demo, args.autoexec)
+        create(args.path, args.size, args.boot, args.system, args.demo, args.autoexec, args.examples)
     except ValueError as error:
         parser.error(str(error))

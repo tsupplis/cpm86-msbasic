@@ -29,6 +29,11 @@ At either [PCE demo](pce/README.md) prompt, type `RUN "DEMO"`.
 Disk BASIC writes directly to `build/sys/diskbasic.img`. Back up saved
 files before rebuilding or cleaning. The archive gets a fresh demo.
 
+Edit the demo sources in [pce/](pce/). `make sys` assembles [bios.asm](pce/bios.asm)
+and [window.asm](pce/window.asm), converts them to `BSAVE` files with
+[mkbsave.py](tools/mkbsave.py) and rebuilds the demo floppy.
+The plain `mbasic.img` contains only `MBASIC.SYS`.
+
 ## FAT12 images
 
 `tools/mkfat.py` creates a new image and refuses to overwrite an existing one.
@@ -59,7 +64,7 @@ The launcher runs in `pce/`, so `../app.img` selects the image in the project ro
 | `make testall` | All three suites in parallel, logs in `build/test-*.log` |
 | `python3 tests/rompce.py` | ROM and FAT12 after `make rom` |
 | `python3 tests/rompce.py --dos` | Also exchange tokenized programs with DOS after `make rom dos` |
-| `python3 tests/syspce.py` | Boot, `AUTOEXEC.BAS`, `SYSTEM`, `MON`, file I/O, clock and both PCE demos after `make sys rom` |
+| `python3 tests/syspce.py` | Boot, `AUTOEXEC.BAS`, `SYSTEM`, `MON`, text screen, BIOS extension, file I/O, clock and PCE demos after `make sys rom` |
 
 The emu2 suites compare `tests/*.txt` transcripts with reviewed differences
 in [tests/accept](tests/accept). The PCE suites use temporary disk images.
@@ -88,6 +93,7 @@ in [tests/accept](tests/accept). The PCE suites use temporary disk images.
 | `fatboot.asm`, `fatinit.asm`, `fatvol.asm` | Boot sector, `INIT` and FAT12 |
 | `romdisk.asm` | ROM program and sequential I/O |
 | `giodsk.asm`, `sysfile.asm`, `sysclock.asm` | Disk commands, FAT12 record I/O and clock |
+| `sysvideo.asm` | Disk BASIC text output, `CLS`, `COLOR` and `LOCATE` |
 | `sysmon.asm` | Disk BASIC monitor, adapted from the DEBUG ROM in `pcdos11-hacking` (266fa5f) |
 | [tools](tools) | Executable and floppy image builders, test driver and output normalization |
 | [tests](tests) | Scripts, companion `.bas` files and expected differences |

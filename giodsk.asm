@@ -1364,6 +1364,7 @@ ER_NMF:	JMP	DERNMF		;"Bad file name"
 ;
 FILFCB:
 IF SYSBAS
+	PUBLIC	FILFCB		;MON uses the same literal 8.3 parser
 	; KILL and both operands of NAME require a literal, even if a
 	; trailing "*" had no room to add any '?' bytes to the FCB.
 	CALL	FILPAT

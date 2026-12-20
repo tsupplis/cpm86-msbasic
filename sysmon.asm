@@ -6,20 +6,9 @@ MONWORK equ 1b80h
 USERSEG equ 1c00h
 public MONBASE,MONWORK
 
-CSEG segment byte public 'CODESG'
-assume cs:CSEG
-extrn PRODIR:near
-public SYSMON
-SYSMON:
-        call PRODIR             ; same direct-mode restriction as PEEK and CALL
-        call dword ptr cs:[monEntry]
-        ret
-monEntry dw 0,MONBASE
-CSEG ends
-
-MONCODE segment para public 'MONITOR'
-        assume cs:MONCODE
-        org 0
+include cfg.inc
+include gio86u.inc
+include msdosu.inc
 
 ; Byte offsets relative to the workspace segment (DS=ES=SS at the prompt).
 saved_ax                 equ 0
@@ -61,9 +50,156 @@ cmd_buffer               equ op_text + 24
 console_input_text       equ cmd_buffer + 80
 breakpt_table            equ console_input_text + 80
 far_pointer_work equ breakpt_table+50
+file_action      equ far_pointer_work+4
+file_name        equ file_action+1
+file_namesize    equ file_name+2
+file_start       equ file_namesize+2
+file_count       equ file_start+2
+user_last        equ file_count+2
 saved_flags_high equ saved_flags+1
 cmd_buffer_before equ cmd_buffer-1
 stack_top equ (USERSEG-MONWORK)*16
+
+; L and W yield to the interpreter with its vectors, stack and segments
+; restored. Normal BASIC disk errors can therefore unwind to Ok safely.
+DSEG segment public 'DATASG'
+extrn BUF:word,PTRFIL:word
+DSEG ends
+CSEG segment byte public 'CODESG'
+assume cs:CSEG,ds:DSEG
+extrn PRODIR:near,FILFCB:near,NULOPM:near,SCDBIN:near,FINPRT:near
+extrn INPBLK:near,OUTBLK:near
+public SYSMON
+SYSMON:
+        call PRODIR
+        xor al,al               ; cold entry
+enterMonitor:
+        call dword ptr cs:[monEntry]
+        mov ax,MONWORK
+        mov es,ax
+        mov al,es:[file_action]
+        push ds
+        pop es
+        or al,al
+        jz monitorDone
+        call monitorFile
+        jmp short enterMonitor
+monitorDone:
+        ret
+monEntry dw 0,MONBASE
+
+; File 0 uses BASIC's normal open, binary transfers and close. BUF is
+; idle at the prompt. Reuse it for the name and then the seven-byte header.
+monitorFile:
+        push ds
+        mov dx,MONWORK
+        mov ds,dx
+        mov si,ds:[file_name]
+        mov cx,ds:[file_namesize]
+        mov di,offset BUF
+        rep movsb
+        pop ds
+        mov si,offset BUF
+        sub di,si
+        mov cx,di
+        call FILFCB
+        mov ax,MONWORK
+        mov es,ax
+        mov al,es:[file_action]
+        mov bx,es:[file_start]
+        mov cx,es:[file_count]
+        push ds
+        pop es
+        cmp al,3
+        je writeImage
+        push ax
+        push bx
+        mov al,MD_SQI
+        call NULOPM
+        call SCDBIN
+        mov dx,ds
+        mov bx,offset BUF
+        mov cx,7
+        call INPBLK
+        pop bx
+        pop ax
+        jc badImage
+        cmp byte ptr BUF,BSVFID
+        jne badImage
+        cmp al,2                ; explicit offset overrides the header address
+        je loadSize
+        cmp word ptr BUF+1,USERSEG
+        jne badRange
+        mov bx,word ptr BUF+3
+loadSize:
+        mov cx,word ptr BUF+5
+        ; Check the complete payload before changing any user bytes.
+        mov si,PTRFIL
+        mov ax,[si+FCB_FS]
+        mov dx,[si+FCB_FS+2]
+        sub ax,7
+        sbb dx,0
+        jnz loadRange
+        cmp ax,cx
+        jb badImage
+loadRange:
+        call checkRange
+        jc badRange
+        mov dx,USERSEG
+        call INPBLK
+        jc badImage
+        jmp short imageDone
+writeImage:
+        call checkRange
+        jc badRange
+        mov byte ptr BUF,BSVFID
+        mov word ptr BUF+1,USERSEG
+        mov word ptr BUF+3,bx
+        mov word ptr BUF+5,cx
+        mov al,MD_SQO
+        call NULOPM
+        call SCDBIN
+        mov dx,ds
+        mov bx,offset BUF
+        mov cx,7
+        call OUTBLK
+        mov dx,USERSEG
+        mov bx,word ptr BUF+3
+        mov cx,word ptr BUF+5
+        call OUTBLK
+imageDone:
+        call FINPRT
+        mov al,1
+        ret
+badImage:
+        call FINPRT
+        mov al,2
+        ret
+badRange:
+        call FINPRT
+        mov al,3
+        ret
+
+; BX start, CX length. Include the last byte, never wrap the segment.
+checkRange:
+        stc
+        jcxz rangeDone
+        mov ax,cx
+        dec ax
+        add ax,bx
+        jc rangeDone
+        mov dx,MONWORK
+        mov es,dx
+        cmp word ptr es:[user_last],ax
+        push ds
+        pop es
+rangeDone:
+        ret
+CSEG ends
+
+MONCODE segment para public 'MONITOR'
+        assume cs:MONCODE
+        org 0
 
 initialize:
         pushf
@@ -77,15 +213,19 @@ initialize:
         push bp
         push ds
         push es
+        mov bl,al
         xor ax,ax
         mov ds,ax
         mov ax,MONWORK
         mov es,ax
+        cld
+        or bl,bl
+        jnz resumeMonitor
         xor ax,ax
         xor di,di
         mov cx,stack_top/2
-        cld
         rep stosw
+resumeMonitor:
         mov word ptr es:[basic_ss],ss
         mov word ptr es:[basic_sp],sp
         mov ax,es
@@ -99,6 +239,8 @@ initialize:
         movsw
         movsw
         mov ds,ax
+        or bl,bl
+        jnz fileResult
         mov ax,USERSEG
         mov word ptr ds:[saved_cs],ax
         mov word ptr ds:[saved_ds],ax
@@ -117,11 +259,26 @@ target_size:
         mov cl,10
         shl ax,cl
         mov word ptr ds:[saved_sp],ax
+        dec ax
+        mov word ptr ds:[user_last],ax
         mov word ptr ds:[saved_flags],0202h
         sti
         mov si,offset banner
         call print_highbit_string
+monitorPrompt:
         jmp cmd_loop
+fileResult:
+        sti
+        cmp bl,1
+        je monitorPrompt
+        mov si,offset badFileText
+        cmp bl,2
+        je showFileError
+        mov si,offset badRangeText
+showFileError:
+        jmp print_error_return_prompt
+badFileText db "Bad BSAVE file",13,8ah
+badRangeText db "Outside user RAM",13,8ah
 
 return_to_basic:
         pop es
@@ -138,6 +295,9 @@ return_to_basic:
 
 quit_monitor:
         call require_cmd_end
+        xor al,al
+leave_monitor:
+        mov byte ptr ds:[file_action],al
         cli
         xor ax,ax
         mov es,ax
@@ -196,11 +356,13 @@ help_text       db "D [range]           Dump memory",13,10
                 db "G [=addr] [breaks]  Run to a RAM breakpoint",13,10
                 db "H value value       Hex sum and difference",13,10
                 db "I port              Read port byte",13,10
+                db "L file [offset]     Load a BSAVE file into 1C00",13,10
                 db "O port byte         Write port byte",13,10
                 db "R [reg]             Show or edit registers (F for flags)",13,10
                 db "T [=addr] [count]   Trace instructions",13,10
                 db "U [range]           Disassemble",13,10
                 db "V                   Show segments and interrupt vectors",13,10
+                db "W file range        Save bytes from 1C00 for BLOAD",13,10
                 db "Q                   Return to BASIC",13,10
                 db "?                   Show help",13,10
                 db "Range: addr [end | L count]. Numbers are hex.",13,8ah
@@ -427,7 +589,7 @@ cmd_dispatch                        label word
                 dw       offset cmd_input_port
                 dw       offset syntax_error_previous
                 dw       offset syntax_error_previous
-                dw       offset syntax_error_previous
+                dw       offset cmd_load
                 dw       offset syntax_error_previous
                 dw       offset syntax_error_previous
                 dw       offset cmd_output_port
@@ -438,10 +600,53 @@ cmd_dispatch                        label word
                 dw       offset cmd_trace
                 dw       offset cmd_unassemble
                 dw       offset cmd_vectors
+                dw       offset cmd_write
                 dw       offset syntax_error_previous
                 dw       offset syntax_error_previous
                 dw       offset syntax_error_previous
-                dw       offset syntax_error_previous
+
+; L file [offset] and W file start end | W file start L count.
+; Parse the range before opening the file, particularly for replacement.
+fileName:
+        call skip_whitespace
+        je fileSyntax
+        mov word ptr ds:[file_name],si
+scanName:
+        cmp byte ptr [si],' '
+        jbe endName
+        inc si
+        jmp short scanName
+endName:
+        mov cx,si
+        sub cx,word ptr ds:[file_name]
+        mov word ptr ds:[file_namesize],cx
+        mov bp,USERSEG
+        jmp skip_whitespace
+fileSyntax:
+        jmp syntax_error
+cmd_load:
+        call fileName
+        mov al,1
+        je sendFile
+        call parse_addr
+        cmp ax,USERSEG
+        jne fileSyntax
+        mov word ptr ds:[file_start],dx
+        mov al,2
+        jmp short sendFile
+cmd_write:
+        call fileName
+        mov word ptr ds:[def_range_count],0
+        call parse_range
+        cmp ax,USERSEG
+        jne fileSyntax
+        jcxz fileSyntax
+        mov word ptr ds:[file_start],dx
+        mov word ptr ds:[file_count],cx
+        mov al,3
+sendFile:
+        call require_cmd_end
+        jmp leave_monitor
 
 ; Show Disk BASIC's memory map before the live interrupt destinations.
 cmd_vectors:
