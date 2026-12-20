@@ -274,7 +274,7 @@ dist: all rom sys
 	sed 's|"../build/sys/diskbasic.img"|"diskbasic.img"|' pce/diskbasic.cfg > build/dist/pce/diskbasic.cfg
 	cp build/rom/rombasic.img build/dist/pce/rombasic.img
 	$(MAKE) --no-print-directory TARGET=sys build/dist/pce/diskbasic.img
-	cp pce/rom/glabios-5160-0.4.2.rom pce/rom/LICENSE.md build/dist/pce/rom/
+	cp pce/rom/glabios-emul-0.8.0.rom pce/rom/LICENSE.md build/dist/pce/rom/
 	cd build/dist && zip -qr ../mbasic.zip *
 	unzip -l build/mbasic.zip
 

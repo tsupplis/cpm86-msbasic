@@ -183,7 +183,7 @@ digits and underscores.
 | GNU make, Python 3, unix2dos | Build and test scripts |
 | zip, unzip | Distribution archive |
 | `pce-ibmpc` | Optional XT tests and demos |
-| [GLaBIOS 0.4.2](https://github.com/640-KB/GLaBIOS/releases/tag/v0.4.2) | Bundled XT BIOS for PCE demos · [Source](https://github.com/640-KB/GLaBIOS/tree/v0.4.2) · [License](pce/rom/LICENSE.md) |
+| [GLaBIOS 0.8.0-8E](https://github.com/640-KB/GLaBIOS/releases) | Bundled emulator BIOS for PCE demos · [Source](https://github.com/640-KB/GLaBIOS) · [License](pce/rom/LICENSE.md) |
 
 ---
 

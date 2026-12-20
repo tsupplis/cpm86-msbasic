@@ -9,8 +9,8 @@ project root.
 | ROM | `make rom` | `./rombasic` | `pce-ibmpc -c rombasic.cfg -r` | `rombasic.img`, 320 KiB |
 | Disk | `make sys` | `./diskbasic` | `pce-ibmpc -c diskbasic.cfg -r` | `diskbasic.img`, 720 KiB |
 
-Both XT configurations use GLaBIOS and boot to `Ok`. The banner identifies
-the interpreter. `[ROM BASIC]` runs from `mbasic.rom`. `[Disk BASIC]` runs
+Both XT configurations use GLaBIOS 0.8.0-8E, 128 KiB RAM and `speed = 8`.
+Both boot to `Ok`. `[ROM BASIC]` runs from `mbasic.rom`. `[Disk BASIC]` runs
 from `MBASIC.SYS` on its own floppy and requires no BASIC ROM.
 
 Disk BASIC uses `build/sys/diskbasic.img` in a source checkout and the
