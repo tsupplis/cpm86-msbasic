@@ -1,8 +1,17 @@
-# MBASIC 5.50B — ROM-able BASIC-86 for MS-DOS and CP/M-86
+# MBASIC 5.50B — BASIC-86 for MS-DOS, CP/M-86, ROM and floppy boot
 
-A text-mode Microsoft BASIC interpreter rebuilt from the 1983 GW-BASIC sources specifically for FCB DOS and CP/M-86 family:
-graphics and PC hardware removed, tokens and behaviour aligned on MBASIC 5.28/ MBASIC-86 5.22.
-one source tree producing an MS-DOS `.COM` and a CP/M-86 `.CMD`.
+This text-mode interpreter uses the 1983 GW-BASIC sources with the
+BASIC-86 language and token format. One source tree builds four configurations.
+
+| Build | File | Startup |
+|---|---|---|
+| `make dos` | `build/dos/mbasic86.com` | MS-DOS |
+| `make cpm` | `build/cpm/mbasic86.cmd` | CP/M-86 |
+| `make rom` | `build/rom/mbasic.rom` | [32 KiB ROM](#ibm-pc-standalone-rom) with FAT12 on A: |
+| `make sys` | `build/sys/mbasic.sys` | [Disk BASIC](#ibm-pc-disk-basic) from FAT12 with A: and B: |
+
+Both standalone configurations use the PC system BIOS. Disk BASIC runs
+from RAM on a machine without a BASIC ROM or installed operating system.
 
 GW-BASIC is also integrated to the companion project [msdos40-kernel](https://github.com/tsupplis/msdos40-kernel) with the explicit goal to be a 3.23 compatible replacement.
 
@@ -16,7 +25,7 @@ Another interesting project is [mbasic 5.21 reconstruction](https://github.com/a
 |---|---|
 | Why | Fun, nostalgia and history: get a working, buildable Microsoft BASIC-86 back from published source |
 | Source | [microsoft/GW-BASIC](https://github.com/microsoft/GW-BASIC) (1983, MIT) |
-| Result | MBASIC 5.50B: everything MBASIC 5.28 does, nothing PC specific, Works on both DOS and CP/M |
+| Result | A shared interpreter with DOS, CP/M-86 and standalone PC BIOS backends |
 | Rule | May do more than 5.28 / 5.22, never less |
 | Manual | [docs/basic-5.0.pdf](docs/basic-5.0.pdf): BASIC-80 5.0 reference manual, also valid for this version (5.50 follows the 5.x language) |
 
@@ -30,7 +39,7 @@ Another interesting project is [mbasic 5.21 reconstruction](https://github.com/a
 | BASIC-86 5.22 | 1982 | 8086 / CP/M-86 | 5.x mechanically translated from 8080 to 8086 (headers: "translation created … by Version 4.3") |
 | MBASIC 5.28 | 1983 | 8086 / MS-DOS | Same 5.x line on MS-DOS; adds BLOAD/BSAVE, CALLS, DATE$, TIME$ |
 | GW-BASIC | 1983 | 8086 / MS-DOS | Same translated core + generalized I/O (GIO), screen editor, graphics, sound, events |
-| **MBASIC 5.50B** (this) | 2026 | 8086 / MS-DOS, CP/M-86 | GW-BASIC core minus PC specifics, 5.28 tokens and behaviour, teletype console |
+| **MBASIC 5.50B** (this) | 2026 | 8086 / MS-DOS, CP/M-86, ROM, SYS | GW-BASIC core, 5.28 tokens and behaviour, teletype console |
 
 ## 2. Runs on
 
@@ -54,7 +63,9 @@ Quick start-up checks (banner, `FILES`, program entry) on PCE/ibmpc; not an exte
 | Concurrent CP/M-86 1.0 and 3.1, Concurrent DOS 3.2, 4.1 and XM 6.21 | Clock tested in PCE | Same interface |
 | DOS Plus 1.2 | Clock tested in PCE | Minute-resolution writes |
 | CP/M-86 Plus | Separate guest unverified | Requires compatible BDOS 105/104 services |
-| Any 8086/8088 machine | ✔ | No BIOS, video or port access by the interpreter |
+| DOS and CP/M-86 on 8086/8088 | ✔ | No BIOS, video or port access by the interpreter |
+| Standalone IBM XT ROM | Tested in PCE | BIOS console and FAT12 floppy access on A: |
+| Standalone IBM XT Disk BASIC | Tested in PCE | 128 KiB RAM, BIOS console and FAT12 floppies on A: and B: |
 | emu2-cpm86 (DOS and CP/M-86) | ✔ fully tested | All `tests/` run here |
 
 **CP/M file lengths.** BASIC requests the final record's byte count on Concurrent
@@ -94,6 +105,8 @@ BASIC values, error messages and the year transition at midnight.
 
 ## 3. Command line
 
+These options apply to DOS and CP/M-86. ROM and SYS start at the BASIC prompt.
+
 `mbasic86 [file] [options]`: the optional program file is loaded and run, options start with `/` and may come before or after the file name (only one file name allowed). Anything else gives "Error detected in command line".
 
 | Option | Effect |
@@ -107,6 +120,8 @@ BASIC values, error messages and the year transition at midnight.
 Option names are case-insensitive and may be abbreviated down to three letters (`/NOB`, `/NOR`). Examples: `mbasic86 pspdump`, `mbasic86 /nob /nor pspdump`, `mbasic86 prog /m:&HC000`.
 
 ## 4. Feature parity
+
+The table describes the DOS and CP/M-86 builds. The standalone sections below cover BIOS file services and the 32 KiB ROM limits.
 
 | Area | 5.22 CP/M-86 | 5.28 DOS | GW-BASIC | 5.50B |
 |---|---|---|---|---|
@@ -147,6 +162,7 @@ limit (`tests/accept/parity`).
 | emu2-cpm86 | https://github.com/johnsonjh/emu2-cpm86 | runs the DOS tools, both builds and the reference BASICs |
 | GNU make, python3, unix2dos | host | build scripts, test driver, CMD packer |
 | Reference binaries | `ref/` | test oracles, see below |
+| `pce-ibmpc` | host | optional standalone tests and demos |
 
 | Reference binary | Version | Target | Used by |
 |---|---|---|---|
@@ -159,23 +175,88 @@ limit (`tests/accept/parity`).
 
 | Command | Does |
 |---|---|
-| `make` | both targets |
+| `make` / `make rom` | 32 KiB ROM and a writable FAT12 disk if missing |
+| `make sys` | Disk BASIC, a 720 KiB boot master and a separate demo disk |
+| `make all` | DOS and CP/M-86 binaries |
+| `make all rom sys` | all four configurations |
 | `make dos` / `make cpm` | one target (`build/dos/mbasic86.com`, `build/cpm/mbasic86.cmd`) |
 | `make run` / `make TARGET=cpm run` | start the interpreter under emu2 |
 | `make test` / `make TARGET=cpm test` | every `tests/*.txt` on reference and build, diff |
 | `make parity` | every test on both builds, diff |
 | `make testall` | the three suites (dos, cpm, parity) in parallel, logs in `build/test-*.log`, PASS/FAIL summary |
 | `make DEBUG=1 …` | build with error tracing |
-| `make dist` | flat `build/mbasic.zip`: `mbasic86.com`, `mbasic86.cmd`, reference `mbas528.com` (5.28), `mbas522.cmd` (5.22), `mbas521.com` (5.21 CP/M-80), `obas451.com` (4.51 CP/M-80), `LICENSE.md` |
+| `make dist` | `build/mbasic.zip` with all four builds, reference binaries, licenses and two ready-to-boot PCE configurations |
 | `make clean` | remove `build/` |
 
 | Layout | |
 |---|---|
 | `*.asm`, `*.inc` | interpreter (MASM 5.10), `oem.inc` switches, `cfg.inc` generated per target |
 | `giotty.asm`, `oemio.asm` | teletype console, line editor, OS primitives |
+| `romboot.asm`, `romio.asm` | shared standalone startup, BIOS console and printer |
+| `fatboot.asm`, `fatinit.asm`, `fatvol.asm` | FAT12 loader, direct-mode INIT, volume and BIOS sector I/O |
+| `romdisk.asm` | compact ROM program and sequential I/O |
+| `giodsk.asm`, `sysfile.asm`, `sysclock.asm` | full BASIC disk verbs, standalone FAT12 record service and session clock |
+| `tools/mkrom.py`, `tools/mkfat.py` | pack ROM or SYS and extract the loader, create FAT12 images |
 | `tools/` | `runbas.py` test driver, `mkcom.py` EXE→COM, `mkcmd.py` EXE→CMD, `normout.sh` |
 | `tests/` | scripts (`\k` ^C, `\e` ESC, `\^X` control keys, first line `#args:` = command line, `NAME.bas` companion file), `accept/` reviewed differences |
 | `examples/` | `ivtdump.bas`: 8086 interrupt vector table (`DEF SEG=0`, `PEEK`); `pspdump.bas`: MS-DOS PSP / CP/M-86 base page at BASIC's DS:0 (`DEF SEG`, `PEEK`); `beep.bas`: PC speaker beep (`OUT`, `INP`, PC hardware only). emu2 shows placeholder vectors; real values on real hardware |
+
+### PCE quick start
+
+Build the desired target from the project root or unzip `build/mbasic.zip`
+and skip the build. Each launcher starts an XT with a single writable A:
+drive. The two demos have independent programs, files and visit counters.
+
+| Build | Launch from project or archive root | PCE configuration | Floppy |
+|---|---|---|---|
+| `make rom` | `./pce/rombasic` | [rombasic.cfg](pce/rombasic.cfg) | `pce/rombasic.img`, 320 KiB |
+| `make sys` | `./pce/diskbasic` | [diskbasic.cfg](pce/diskbasic.cfg) | `pce/diskbasic.img`, 720 KiB |
+
+At either prompt, enter `FILES` and `RUN "DEMO"`. See the
+[PCE guide](pce/README.md) for the manual launch commands and examples.
+
+### IBM PC Disk BASIC
+
+`make sys` builds the complete interpreter in `build/sys/mbasic.sys` and
+installs it in the root of `build/sys/mbasic.img`. The latter is a fresh
+720 KiB FAT12 boot disk. The system file has the hidden, system and
+read-only attributes. The separate `build/sys/diskbasic.img` also contains
+[DEMO.BAS](pce/diskdemo.bas) as ASCII BASIC. Its random file example
+updates a fixed-length record in `DEMO.DAT` using `FIELD`, `GET` and `PUT`.
+
+Run `./pce/diskbasic` or, from `pce/`, `pce-ibmpc -c diskbasic.cfg -r`.
+This configuration maps only GLaBIOS. The `[Disk BASIC]` banner confirms
+that `MBASIC.SYS` started. `make sys` copies the demo to `pce/diskbasic.img` only
+when that file is missing. To try a newer build, stop PCE, move the working
+`pce/diskbasic.img` somewhere safe and run `make sys` again.
+
+| Operation | Disk BASIC |
+|---|---|
+| Programs | Native tokenized `.BAS`, ASCII `SAVE ,A`, protected `SAVE ,P`, `LOAD`, `RUN`, `MERGE`, `CHAIN`, `CHAIN MERGE` |
+| Sequential I/O | `OPEN` modes `"I"`, `"O"` and `"A"`, `INPUT #`, `LINE INPUT #`, `INPUT$`, `PRINT #`, `WRITE #`, `EOF`, `CLOSE` |
+| Random access | `OPEN "R"`, `FIELD`, `LSET`, `RSET`, `GET`, `PUT`, `LOC`, `LOF` |
+| File management | `FILES` with wildcard patterns, `NAME`, `KILL`, `RESET`, `INIT` |
+| Memory and system | `BSAVE`, `BLOAD`, `DATE$`, `TIME$` and `SYSTEM` |
+
+Files use 8.3 names in the root of A: or B:. A: is the default.
+Several distinct files can be open at once. Close them before changing
+media. Sequential replacement needs room for a second copy until close.
+Random I/O uses 128-byte physical records and zero-fills skipped records.
+The clock starts on January 1, 1980 at the BIOS time of day. Date and time
+assignments last for the session. `SYSTEM` closes files and reboots.
+
+The BIOS loads the boot sector from A:. With at least 128 KiB of RAM,
+the loader checks the disk layout and FAT copies, searches the root and
+follows the FAT12 chain of `MBASIC.SYS`, including fragmented files.
+It checks the file size, header and byte checksum before jumping to
+`1100:0000`. The first 4 KiB are reserved for the BIOS and BASIC data
+occupies the next 64 KiB. The system image can use up to 60 KiB. The
+current build occupies 35 KiB including padding. The checksum detects
+some accidental damage and does not authenticate the file.
+
+After `make sys rom`, run `python3 tests/syspce.py` to test floppy boot
+with and without a BASIC ROM, file operations, the clock and both GLaBIOS
+demos. The tests use disposable images.
 
 ### IBM PC standalone ROM
 
@@ -185,63 +266,107 @@ INT 18h. In the PCE XT configuration, substitute this file for
 `ibm-basic-1.10.rom` and leave the system BIOS in place. The target requires
 at least 16 KiB conventional RAM. IBM DOS BASICA compatibility is untested.
 
-Unzip `mbasic.zip`, change into `pce/`, and run `pce-ibmpc -c pce.cfg -r`.
-The CGA XT boots straight into BASIC with one writable, initialized 320 KiB
-floppy, `blank.img`, in A:. Saves persist in that image. In a source checkout,
-run `make rom` first. The distribution always generates a fresh
-empty floppy. The bundled 8088 XT BIOS is [GLaBIOS v0.4.2](https://github.com/640-KB/GLaBIOS/releases/tag/v0.4.2);
-its license is in `pce/rom/LICENSE.md`. [GLaBIOS source for this release](https://github.com/640-KB/GLaBIOS/tree/v0.4.2)
-
-The floppy is a read-mostly program library. Prepare a sector-formatted
-disk in A: at the ROM's `Ok` prompt with `INIT 320` or `INIT 720`;
-plain `INIT` selects 320 KiB. Type `YES` to replace the directory.
-Initialization writes the volume header and an empty directory. It requires
-a drive and BIOS that can read the selected geometry. `INIT` is a literal
-console command, with no BASIC token or program statement.
-
-On the host, `python3 tools/mkraw.py programs.img` creates a new 320 KiB
-image. Add `--size 720` for 720 KiB. The resulting floppy can stay in A:
-at power-on because its boot sector invokes INT 18h.
+Run `./pce/rombasic` or, from `pce/`, `pce-ibmpc -c rombasic.cfg -r`.
+This configuration maps the BASIC ROM and GLaBIOS. The demo floppy
+contains no system file, so its boot sector starts ROM BASIC via INT 18h.
+The `[ROM BASIC]` banner confirms that the ROM started.
+The CGA XT boots straight into BASIC. At the `Ok` prompt, try the
+[floppy demo](pce/README.md).
 
 ```basic
-10 PRINT 7*11
-SAVE "DEMO"
-NEW
 FILES
 RUN "DEMO"
 ```
 
-`SAVE` appends a tokenized program. `LOAD` and named `RUN` use the latest
-committed version. `FILES` lists each current name once. Use a quoted name of
-1–12 printable non-space ASCII characters, excluding quotes. Names ignore case.
-`CHAIN "NEXT"` runs a saved program and carries variables declared in
-`COMMON` into it. The name may also be a string expression. For example,
-`CHAIN "NEXT",100` starts at line 100 and `CHAIN "NEXT",,ALL` retains all
-variables. The ROM stores tokenized programs, so `CHAIN MERGE` and its
+`DEMO.BAS` updates a sequential visit counter in `DEMO.DAT` and reads it back.
+Restart PCE and run the program again to see the count increase.
+
+Drive A: uses a writable 320 KiB FAT12 image, `pce/rombasic.img`. Keep it
+to retain your files. In a source checkout, `make rom` builds
+`build/rom/rombasic.img` from the current loader and the tokenized program
+`pce/romdemo.bas`. It copies the demo to `pce/rombasic.img` only if that file
+is missing. Each distribution gets a fresh copy of the demo disk. The bundled 8088 XT
+BIOS is [GLaBIOS v0.4.2](https://github.com/640-KB/GLaBIOS/releases/tag/v0.4.2).
+See [source](https://github.com/640-KB/GLaBIOS/tree/v0.4.2) and `pce/rom/LICENSE.md`.
+
+**Programs.** Copy ordinary unprotected, tokenized BASIC-86 `.BAS` files
+between DOS and the floppy's root directory. `SAVE "HELLO"` and
+`SAVE "HELLO.BAS"` write the same file. `LOAD`, named `RUN` and `CHAIN`
+accept either spelling. Use one to eight letters, digits or underscores for
+the name. Case is ignored. `FILES` lists visible program names without the
+extension. ASCII and protected program files are unsupported.
+
+`CHAIN "NEXT"` carries variables declared in `COMMON`. The name can be a
+string expression. `CHAIN "NEXT",100` starts at line 100 and
+`CHAIN "NEXT",,ALL` retains all variables. `CHAIN MERGE` and its
 `DELETE` option report `Illegal function call`.
 
-Writing is cassette-style: each save appends to the end, including when the
-name already exists. Earlier versions continue to occupy space. A full disk reports `Disk full`.
-A readable disk with a missing or unknown signature gives `Device Unavailable`
-on `SAVE`, `LOAD`, named `RUN`, `CHAIN`, and `FILES`. Only confirmed
-`INIT` creates a volume. BASIC programs can use inline `DATA` and `READ`.
-External data-file I/O (`OPEN`, `INPUT #`, `PRINT #`, random records),
-rename, delete and ASCII or protected saves are unavailable.
+**Sequential data.** One disk file can be open at a time. Use an 8.3 name
+with the same character set. The ROM reserves `.BAS` for programs. Mode
+`"O"` creates or replaces the file on `CLOSE`. Mode `"I"` reads up to
+Ctrl-Z or the physical end of the file. `READ` still consumes inline `DATA`.
 
-**Preparing a library under DOS or CP/M-86.** The root of `mbasic.zip` contains
-`romxfer.exe` for DOS and `romxfer.cmd` for CP/M-86. To build them from source,
-run `make romtools`. Run the matching utility on an IBM PC with two floppy drives. OS files
-are on A: and the raw library disk is in physical B:. For example:
-
-```text
-ROMXFER INIT 320
-ROMXFER PUT HELLO.BAS HELLO
-ROMXFER GET HELLO COPY.BAS
+```basic
+NEW
+10 OPEN "O",1,"SCORE.DAT"
+20 WRITE #1,"Amy",42
+30 PRINT #1,"Round one"
+40 CLOSE
+50 OPEN "I",1,"SCORE.DAT"
+60 INPUT #1,N$,S
+70 LINE INPUT #1,L$
+80 PRINT N$,S,L$
+90 PRINT EOF(1)
+100 CLOSE
+RUN
 ```
 
-Use ordinary tokenized files produced by BASIC-86's `SAVE "HELLO.BAS"`.
-`PUT` appends a revision. `GET` checks its CRC and requires a new
-output filename. Move the library disk to A: when using the ROM.
+Keep the disk inserted until `CLOSE`. Close the file before loading or
+saving a program, using `FILES` or initializing a disk. Files are limited
+to 65,535 bytes including the final Ctrl-Z on output. Append, random
+records, subdirectories, rename and delete are unavailable in ROM.
+
+**Initializing a floppy.** At the direct `Ok` prompt, type `INIT` or
+`INIT 320` for a 320 KiB disk, or `INIT 720` for 720 KiB. **Typing `YES`
+erases the directory and both FATs on A:.** Use a sector-formatted disk
+matching the requested geometry and a BIOS that supports it.
+
+ROM and SYS both install the same loader. **`INIT` erases any existing
+`MBASIC.SYS` and does not copy the interpreter.** Copy the built system
+file into the new root directory to boot Disk BASIC. If the file is absent,
+invalid or cannot be loaded, the loader invokes BIOS INT 18h. This starts
+ROM BASIC when installed. Otherwise the system BIOS handles boot failure.
+`INIT` is a console command and adds no language token.
+
+On the host, after `make rom`, `python3 tools/mkfat.py new.img` creates
+a new 320 KiB image. Add `--size 720` for 720 KiB. To create a system
+floppy after `make sys`, use the SYS build's own loader.
+
+```sh
+python3 tools/mkfat.py --size 320 --boot build/sys/boot.bin --system build/sys/mbasic.sys new.img
+```
+
+The tool refuses to overwrite an existing file. Only the following two layouts are supported. Both use 512-byte
+sectors, two sectors per cluster, one reserved sector and 112 root entries.
+
+| Capacity | Cylinders | Heads | Sectors per track | Sectors per FAT | Media byte |
+|---|---:|---:|---:|---:|---|
+| 320 KiB | 40 | 2 | 8 | 1 | FFh |
+| 720 KiB | 80 | 2 | 9 | 3 | F9h |
+
+**Storage details.** The ROM checks the BIOS parameter block and compares
+both FATs on each new operation. Replacement requires enough free clusters
+for the entire new file. BASIC writes the data, both FATs and the directory
+entry before releasing the old chain. A full disk leaves the previous
+file accessible. Interrupted writes can leave lost clusters or mismatched
+FAT copies. Repair such media on a separate system.
+
+The program file contains FFh, tokenized lines, a zero link and Ctrl-Z.
+`SAVE` pads the final 128-byte FCB record with zeros. Line addresses depend
+on the interpreter's RAM layout. The ROM checks the cluster chain, length
+and relative line links before replacing the program in RAM, then rebuilds
+the links for its own text base. Native files have no CRC, so a change that
+still forms valid tokens can go undetected.
 
 | BASIC operation | ROM implementation |
 |---|---|
@@ -249,25 +374,11 @@ output filename. Move the library disk to A: when using the ROM.
 | Keyboard read and poll | BIOS INT 16h, AH=00h and 01h |
 | Printer output | BIOS INT 17h, AH=00h, printer 0 |
 | Startup memory sizing | BIOS INT 12h |
-| Program storage on A: | BIOS INT 13h, AH=02h read, 03h write, 00h reset on retry |
+| FAT12 on A: | BIOS INT 13h, AH=02h read, 03h write, 00h reset on retry |
 
-Sector zero contains `MSBASRAW` at offset 8. The byte at offset 16 selects
-the geometry: 1 for 320 KiB (40 cylinders, 2 heads, 8 sectors per track)
-or 2 for 720 KiB (80, 2, 9). Both use 512-byte sectors.
-Each record starts with a header sector containing `BAS1`, a 12-byte
-zero-padded name, then four little-endian words holding the payload length,
-payload CRC, original BASIC program base and header CRC. CRC-16 uses polynomial
-A001h and initial value FFFFh. The header CRC covers its first 22 bytes.
-The payload occupies consecutive sectors. An all-zero header ends the log.
-SAVE writes the payload and next end marker before committing the header.
-LOAD verifies the payload before replacing the program in RAM.
-
-Run the standalone PCE checks after building with
-`python3 tests/rompce.py`. They use the IBM XT
-11/08/82 BIOS and temporary floppy images. To test the transfer utility, use
-`python3 tests/xferpce.py tests/xt.cfg dos boot.img`
-(or `cpm`). Supply a boot disk with the matching MBASIC86 and ROMXFER builds
-on A:. The test uses a copy and a disposable raw floppy.
+Run `python3 tests/rompce.py` after `make rom`. The tests use the IBM XT
+11/08/82 BIOS and temporary floppy images. After `make dos`, add `--dos`
+to check a native program round trip with the DOS interpreter under emu2.
 
 ## 7. Possible evolution
 

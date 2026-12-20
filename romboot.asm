@@ -1,8 +1,9 @@
-; INT 18h enters at F600:0000. The first 4 KiB belong to the BIOS.
+; ROM enters at F600:0000 via INT 18h. Disk BASIC enters at 1100:0000
+; from the FAT12 loader. Both reserve the low 4 KiB for the BIOS.
 CSEG SEGMENT BYTE PUBLIC 'CODESG'
 assume cs:CSEG, ds:DSEG
 extrn START:near
-public BIBOOT,ROMSEED
+public BIBOOT,ROMSEED,CMDERR
 BIBOOT:
         cli
         mov ax,100h
@@ -16,9 +17,10 @@ BIBOOT:
         jbe gotSize
         mov ax,68
 gotSize:
-        mov cl,6
-        shl ax,cl                ; KiB to paragraphs
-        dec ax
+        sub ax,4
+        mov cl,10
+        shl ax,cl                ; bytes available from DS=0100h
+        sub ax,16                ; keep the last paragraph out of BASIC
         mov bp,ax
         mov ax,100h
         mov es,ax
@@ -41,15 +43,18 @@ seedNext:
 seeded:
         push es
         pop ds
-        mov CPMMEM,bp
+        mov MAXMEM,bp
         jmp START
+; Early initialization failed before BASIC could handle errors.
+; There is no operating system to return to.
+CMDERR:
 noMemory:
         int 19h
         jmp short noMemory
 ROMSEED label byte
 CSEG ends
 DSEG segment public 'DATASG'
-extrn CPMMEM:word
+extrn MAXMEM:word
 public LSTVAR
 LSTVAR label word
 DSEG ends

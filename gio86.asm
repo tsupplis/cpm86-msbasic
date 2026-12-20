@@ -1082,6 +1082,7 @@ BCHRSI:	MOV	BYTE PTR F_BAKC[SI],AL
 	OR	BYTE PTR F_FLGS[SI],LOW OFFSET FL_BKC	;set flag indicating char backed up
 	RET	
 
+IFE ROMBAS
 ;BINSAV - Binary SAVE support.
 ;
 	PUBLIC	BINSAV,BINPSV
@@ -1102,6 +1103,7 @@ BINPSV:	CALL	FILOU3		;SEND TO FILE
 	CALL	OUTBLK		;Write the block
 BINSVX:	JMP	PRGFIN		;REGET TEXT POINTER AND CLOSE FILE 0
 
+ENDIF
 ;DEVBIN - General device block input routine.  This routine is called by
 ;         device code for devices which have no block I/O capability.
 ; Entry - [BX] = Start adr
@@ -1176,6 +1178,7 @@ INPBLK:	MOV	SI,WORD PTR PTRFIL
 	CALL	PTRDSP		;[AL]=next byte from file PTRFIL
 	RET	
 
+IFE ROMBAS
 ;FSTLOD - load Binary BASIC program (Called from DSKCOM after LOAD statement)
 ; Entry - BX points to destination of program
 ;         [FRETOP] - [BX] - ^D86 = maximum legal size of program
@@ -1195,6 +1198,7 @@ FSTLOD:
 	JB	RET27		;branch if file fits in memory
 	JMP	OUTLOD		;ERROR AND WIPE OUT PARTIAL GARBAGE
 
+ENDIF
 ;PTRGPS - get column position for file PTRFIL
 ;
 ; Exit  - [AH] = [AL] = column position
@@ -1511,16 +1515,34 @@ SCAN1:	JCXZ	FILSPC		;End of string
 	CMP	AL,LOW "?"
 	JE	ERIFN1
 	CMP	AL,LOW " "
+IF BIOSBAS
+	JA	SCNAM2		;Spaces are reserved for 8.3 padding
+ELSE
 	JAE	SCNAM2
+ENDIF
 
 ERIFN1:	JMP	DERIFN		;Illegal file name error
 
 SCNAM2:	CMP	AL,LOW "."
 	JE	FILLNM
+IF BIOSBAS
+; Never let OPEN for output overwrite a different short name. The saved
+; carry records whether a dot introduced the last three bytes of FILNM.
+	CMP	DX,3
+	JNE	SCSTORE
+	POPF
+	PUSHF
+	JNC	ERIFN1		;Ninth character before the dot
+SCSTORE:
+ENDIF
 	CLD			;set Post-Increment mode
 	STOSB			;Store character
 	DEC	DX
 	JNZ	SCAN1		;Keep looking for characters
+IF BIOSBAS
+	OR	CX,CX
+	JNZ	ERIFN1		;More input after a full extension
+ENDIF
 
 SCNAM3:	POPF	
 	POP	DI
@@ -1529,7 +1551,10 @@ SCNAM3:	POPF
 	POP	BX		;restore updated text pointer
 	RET	
 
-FILLNM:	POPF	
+FILLNM:	POPF
+IF BIOSBAS
+	JC	ERIFN1		;Second dot
+ENDIF
 	STC			;set carry indicating "." scanned
 	PUSHF	
 FILNM0:	CMP	DX,OFFSET FNAML	;file name length
@@ -2034,7 +2059,7 @@ NUMQX:	RET
 	PUBLIC	GIOINI,GIOTRM
 
 GIOINI:
-IFE	ROMBAS
+IFE	BIOSBAS
 IFE	CPM86
 	CALL	MSISET		;Init MSDOS interrupts &H23 & &H24
 ELSE
@@ -2065,7 +2090,7 @@ ENDIF
 
 GIOTRM:	MOV	BX,WORD PTR DEVTRM	;DI points to array of terminate routines
 	CALL	DOALDV
-IFE	CPM86 OR ROMBAS
+IFE	CPM86 OR BIOSBAS
 	CALL	MSIRST		;Replace MSDOS int vectors &H23 & &H24
 ENDIF
 	RET	
@@ -2140,6 +2165,7 @@ NFRFDB:	XOR	AX,AX
 	MOV	WORD PTR PTRFIL,AX	;future I/O will use Keyboard/CRT
 RET45:	RET	
 	PAGE	
+IFE BIOSBAS
 	SUBTTL  MSDOS   Abort/Initialization/Termination Processing
 
 DSEG	SEGMENT PUBLIC 'DATASG'
@@ -2268,5 +2294,6 @@ GETVEC:	PUSH	AX
 	POP	BX
 	POP	AX
 	RET	
+ENDIF
 CSEG	ENDS
 	END

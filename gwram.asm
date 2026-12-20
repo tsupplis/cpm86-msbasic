@@ -17,9 +17,15 @@ COMMENT	*
 	.SALL
 	.RADIX	10
 
-	PUBLIC	HEDING,CERMSG
+	PUBLIC	HEDING
 
 HEDING:	DB	"Microsoft BASIC Version 5.50B"
+IF ROMBAS
+	DB	"  [ROM BASIC]"
+ENDIF
+IF SYSBAS
+	DB	"  [Disk BASIC]"
+ENDIF
 	ACRLF	
 	DB	"Copyright 1977-2026 (C) by Microsoft"
 	ACRLF	
@@ -27,10 +33,13 @@ HEDING:	DB	"Microsoft BASIC Version 5.50B"
 	ACRLF	
 	DB	00O		;Terminate previous string.
 
+IFE BIOSBAS
+	PUBLIC	CERMSG
 CERMSG:	ACRLF			;Command line error message
 	DB	"Error detected in command line"
 	ACRLF	
 	DB	00O
+ENDIF
 
 CSEG	ENDS
 

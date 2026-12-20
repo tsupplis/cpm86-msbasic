@@ -47,7 +47,10 @@ DSEG	SEGMENT PUBLIC 'DATASG'
 	EXTRN	MSWFLG:WORD,MSWSIZ:WORD,NEWDS:WORD
 	EXTRN	FREFLG:WORD,NORFLG:WORD,CPMMEM:WORD
 DSEG	ENDS
-	EXTRN	MAPCLC:NEAR,MAPINI:NEAR
+IFE BIOSBAS
+	EXTRN	MAPCLC:NEAR
+ENDIF
+	EXTRN	MAPINI:NEAR
 	EXTRN	INITSA:NEAR
 	PAGE	
 	SUBTTL  INIT - System Initialization Code
@@ -68,8 +71,8 @@ INIT:
 ; segment.  The beginning of DATASG MUST be within 64K of the beginning
 ; of CODESG for this to work.  No error will be generated, so be careful.
 ;
-IF	ROMBAS
-	MOV	DX,DS		;ROM startup has selected RAM and set CPMMEM
+IF	BIOSBAS
+	MOV	DX,DS		;Standalone startup has selected RAM and set MAXMEM
 ELSE
 IF	CPM86
 ;CP/M-86 loaded the data group at DS, with the base page at DS:0.  The word at
@@ -182,18 +185,22 @@ DSEG	ENDS
 ;       /S:<MAX RECORD SIZE>
 ;       /NOBANNER, /NORUN
 ;
+IF BIOSBAS
+	MOV	BX,MAXMEM
+	MOV	MEMSIZ,BX
+ELSE
 	MOV	BX,CPMMEM	;Load bytes free within segment
 ;For DYNCOM, CPMMEM holds the last segment addr of the system(i.e. CPMMEM=2)
 	EXTRN	SEGOFF:NEAR
 	CALL	SEGOFF		;Return byte offset of segment from current DS
 	MOV	MEMSIZ,BX	;USE AS DEFAULT
 	MOV	MAXMEM,BX	;set MAX DS size for CLEAR statement
+; Only OS launches have a command tail or /M request.
 DSEG	SEGMENT PUBLIC 'DATASG'
 	EXTRN	DSEGZ:WORD
 DSEG	ENDS
 	MOV	BX,OFFSET DSEGZ	;IN THE DATA SEGMENT
 	MOV	TEMP8,BX	;SO IF RE-INITAILIZE OK
-IFE	ROMBAS
 IF	CPM86
 ;Parse a copy of the command tail (base page 80h-FFh) in the upper half of
 ; BUF, above the start-up stack, so the base page stays as CP/M-86 built it.
@@ -328,7 +335,6 @@ GETVAL:	CALL	CHRGTR		;skip M,F or S
 	CALL	SYNCHR
 	DB	OFFSET ":"	;MAKE SURE COLON FOLLOWS
 	JMP	CNSGET		;[DE]=VALUE FOLLOWING COLON
-ENDIF
 DSEG	SEGMENT PUBLIC 'DATASG'
 	EXTRN	TEMP8:WORD	;POINTER TO BASIC LOAD FILE
 DSEG	ENDS
@@ -352,6 +358,7 @@ NXTBYT:	MOV	AL,BYTE PTR [BX]	;File name character
 	OR	AL,AL		;Test for zero byte terminator
 	JNZ	SHORT NXTBYT	;Get next file name character
 
+ENDIF
 	SUBTTL Allocate Space for Disk Buffers
 
 ; Disk Initialization Routine
@@ -442,8 +449,10 @@ SMLSTK:	MOV	AL,DL		;SUBTRACT STACK SIZE FROM TOP MEM
 	MOV	BX,TXTTAB
 	XCHG	BX,DX
 	CALL	REASON
+IFE BIOSBAS
 	TEST	BYTE PTR FREFLG,LOW 377O	;/NOBANNER?
 	JNZ	PRNTND		;heading and BYTES FREE both skipped
+ENDIF
 	MOV	BX,OFFSET HEDING	;GET HEADING ("BASIC VERSION...")
 	CALL	STROUT		;PRINT IT
 PRNTND:
@@ -463,6 +472,7 @@ PRNTND:
 DSEG	SEGMENT PUBLIC 'DATASG'
 	EXTRN	INITFG:WORD
 DSEG	ENDS
+IFE BIOSBAS
 	EXTRN	SYSTME:NEAR,CERMSG:NEAR
 	PUBLIC	CMDERR
 
@@ -471,6 +481,7 @@ CMDERR:	MOV	BX,OFFSET HEDING	;Get heading ("BASIC VERSION...")
 	MOV	BX,OFFSET CERMSG	;Get command error message
 	CALL	STROUT		;Print it
 	JMP	SYSTME		;Exit to the OS
+ENDIF
 
 PUBLIC	$LAST
 	$LAST=$

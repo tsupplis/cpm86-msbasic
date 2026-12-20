@@ -7,3 +7,5 @@ build/
 **/.*.swp
 **/.DS*
 *.exe
+/pce/rombasic.img
+/pce/diskbasic.img

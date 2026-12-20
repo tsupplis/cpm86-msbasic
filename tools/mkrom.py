@@ -1,4 +1,4 @@
-"""Pack linked code and sparse RAM initializers into the IBM BASIC ROM window."""
+"""Pack linked code and sparse RAM initializers for the standalone ROM and SYS builds."""
 from pathlib import Path
 import re
 import struct
@@ -15,14 +15,36 @@ seed = int(re.search(r'^\s*0000:([0-9A-F]+)\s+ROMSEED\s*$', symbols, re.M)[1], 1
 data = int(re.search(r'^\s*([0-9A-F]+)H\s+\w+H\s+\w+H\s+DSEG\b', symbols, re.M)[1], 16)
 if not seed <= data < len(image) or any(image[seed:data]):
     sys.exit('ROMSEED must follow all resident code')
+if output.suffix == '.bin':
+    def address(label):
+        return int(re.search(rf'^\s*0000:([0-9A-F]+)\s+{label}\s*$', symbols, re.M)[1], 16)
+
+    loader = image[address('BOOTBEG'):address('BOOTEND')]
+    if not 0 < len(loader) <= 510 - 62:
+        sys.exit('Boot code does not fit after the BPB')
+    output.write_bytes(loader)
+    sys.exit()
+
 rom = bytearray(image[:seed])
 for run in re.finditer(rb'[^\x00]+(?:\x00{1,4}[^\x00]+)*', image[data:]):
     rom.extend(struct.pack('<HH', len(run[0]), run.start()))
     rom.extend(run[0])
 rom.extend(b'\x00\x00')
-print(f'ROM uses {len(rom)} of 32768 bytes')
-if len(rom) >= 32768:
-    sys.exit('IBM BASIC ROM window exceeded')
+if output.suffix == '.sys':
+    # Whole 1 KiB clusters, loaded at 1100:0000, one final checksum byte.
+    size = (len(rom) // 1024 + 1) * 1024
+    if size > 60 * 1024 or rom[3:7] != b'MB86':
+        sys.exit('Invalid MBASIC.SYS image or too large for 128 KiB')
+    rom.extend(bytes(size - len(rom)))
+    rom[-1] = -sum(rom) & 255
+    output.write_bytes(rom)
+    print(f'MBASIC.SYS uses {size} bytes including padding and checksum')
+    sys.exit()
+
+free = 32768 - len(rom) - 1  # the fourth bank needs its final checksum byte
+if free < 0:
+    sys.exit(f'IBM BASIC ROM window exceeded ({len(rom)} bytes plus final checksum)')
+print(f'ROM uses {len(rom)} of 32768 bytes, {free} bytes free after checksums')
 rom.extend(b'\xff' * (32768 - len(rom)))
 # GLaBIOS recognizes four individually checksummed 8 KiB BASIC ROMs.
 for bank in range(4):

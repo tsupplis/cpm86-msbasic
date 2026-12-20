@@ -50,6 +50,9 @@ DSEG	ENDS
 ;Disk Dispatch Table
 ;
 	PUBLIC	DSKDSP
+IF SYSBAS
+	EXTRN	SYSFCB:NEAR
+ENDIF
 DSKDSP:
 	DW	(DSKEOF)	;test EOF for file opened to this device
 	DW	(DSKLOC)	;LOC - sequential records / last random record
@@ -87,7 +90,7 @@ ORNCHK:
 	CALL	$READS		;Fill the Buffer
 	JMP	SHORT ORNCHK	; and try again...
 CHKCTZ:
-IF	CPM86
+IF	CPM86 OR SYSBAS
 	XOR	BX,BX
 	MOV	BL,BYTE PTR F_ORCT[SI]
 ELSE
@@ -254,10 +257,16 @@ ENDIF
 	MOV	WORD PTR FD_SIZ[SI],AX	;save in FDB
 	CALL	SETBUF		;Set Buffer addr
 	MOV	AL,BYTE PTR FILMOD	;[AL]=file mode
+IF SYSBAS
+	; An open handle owns its chain until CLOSE. In particular a reader
+	; cannot retain a chain that a concurrent replacement would free.
+	CALL	CHKFOP
+ELSE
 	CMP	AL,LOW OFFSET MD_APP
 	JNZ	NTOAPP		;Brif not open append
 	CALL	CHKFOP		;check for file already open
 NTOAPP:
+ENDIF
 IF	CPM86
 	MOV	AH,BYTE PTR BCOK
 	MOV	BYTE PTR FD_BC[SI],AH
@@ -267,8 +276,10 @@ ENDIF
 	LEA	DX,DWORD PTR F_FCB[SI]	;[DX] = FCB for DOS calls
 	CMP	AL,LOW OFFSET MD_SQO
 	JNZ	OPNFIL		;Brif not sequential output
+IFE SYSBAS
 	CALL	CHKFOP		;must be unique
 	CALLOS	C_DELE		;Delete file if exists
+ENDIF
 MAKFIL:
 IF	CPM86
 	MOV	BYTE PTR FCB_NR[SI],0
@@ -390,17 +401,19 @@ NTZRF1:
 ENDIF
 NOMTRC:
 	CALL	$READS		;read a sector
-IF	CPM86
+IF	CPM86 OR SYSBAS
 	OR	AL,AL
 	JNZ	APPBUF
 	JMP	DERIOE
 APPBUF:	XOR	BX,BX
 	XOR	DX,DX
 	MOV	DL,AL
+IF CPM86
 	CMP	BYTE PTR FD_TAIL[SI],0
 	JE	APPSCN
 	MOV	BX,DX
 	DEC	BX		;only a final text terminator is replaced
+ENDIF
 APPSCN:	CMP	BYTE PTR DATOFS[BX+SI],LOW OFFSET ASCCTZ
 	JE	APPMRK
 	INC	BX
@@ -434,7 +447,7 @@ SETSQO:
 	STOSW			;zero curloc since empty
 	MOV	BYTE PTR 0[DI],DL	;store no. of bytes left
 	MOV	BYTE PTR F_POS[SI],AL	;zero print position
-	JMP	SHORT OPNFIN
+	JMP	OPNFIN
 BAKURN:
 	SUB	WORD PTR FCB_RN[SI],1	;Random rec no. -1
 	JAE	BAKRET		;Brif no underflow
@@ -773,6 +786,15 @@ $READS:
 	OR	AL,AL
 	MOV	AL,LOW 0	;Len = 0 for EOF
 	JNZ	READ1
+IF SYSBAS
+	; SYSFCB returns the valid byte count in the FCB, even for
+	; host files with no Ctrl-Z at the end of the last record.
+	CMP	BYTE PTR F_MODE[SI],LOW OFFSET MD_RND
+	JE	RDFULL
+	MOV	AL,BYTE PTR FCB_LEN[SI]
+	JMP	SHORT READ1
+RDFULL:
+ENDIF
 IF	CPM86
 	CMP	BYTE PTR F_MODE[SI],LOW OFFSET MD_RND
 	JE	RDFULL
@@ -799,6 +821,10 @@ READ1:
 ;
 $WRITS:
 	PUSH	AX
+IF SYSBAS
+	MOV	AL,BYTE PTR F_ORCT[SI]
+	MOV	BYTE PTR FCB_LEN[SI],AL
+ENDIF
 	MOV	BYTE PTR F_ORCT[SI],LOW 0	;Clear buffer offset
 	CALL	SETBUF		;Set DMA
 	MOV	AH,LOW OFFSET C_RNDW
@@ -969,7 +995,7 @@ DSEG	ENDS
 ;         Carry set reached end-of-file before CX bytes were read
 ;
 DFSTLD:
-IF	CPM86
+IF	CPM86 OR SYSBAS
 	EXTRN	DEVBIN:NEAR
 	JMP	DEVBIN		;no block read: byte by byte
 ELSE
@@ -1166,7 +1192,7 @@ ALFILS:
 	ADD	CX,3		;[CX] = number of bytes in filename
 	MOV	SI,OFFSET FILNA2	;[SI] points to filename
 GOTNAM:
-	CALL	FILFCB		;FILNAM=un-opened FCB for filename
+	CALL	FILPAT		;FILES accepts wildcard patterns
 	MOV	DX,OFFSET DIRBUF	;tells OS where to put matching directory
 	CALLOS	C_BUFF		; entries
 	MOV	DX,DI		;[DX] = search FCB (FILNAM)
@@ -1337,9 +1363,28 @@ ER_NMF:	JMP	DERNMF		;"Bad file name"
 ; Uses  - BUF
 ;
 FILFCB:
+IF SYSBAS
+	; KILL and both operands of NAME require a literal, even if a
+	; trailing "*" had no room to add any '?' bytes to the FCB.
+	CALL	FILPAT
+	OR	AL,AL
+	JNZ	ER_NMF
+	RET
+ENDIF
+FILPAT:
 	MOV	DI,OFFSET BUF	;move filename to BUF buffer
 	CLD			;Set Post-Increment mode
 
+IF SYSBAS
+	; Check every byte before adding the terminator and 8.3 padding.
+	; Embedded NULs or spaces must never alias a shorter filename.
+SYSCOPY:
+	LODSB
+	CMP	AL,LOW " "
+	JBE	ER_NMF
+	STOSB
+	LOOP	SYSCOPY
+ELSE
 STRTNM:	XOR	AH,AH		;Count of chars in name portion:=0.
 NAMORE:	OR	CX,CX		;Anything left?
 	JE	TRMSTR		;No, go terminate the string in BUF.
@@ -1366,10 +1411,11 @@ FINNAM:	OR	CX,CX		;Anything left?
 	JE	TRMSTR		;No, terminate the string.  (Avoid REP with
                      ;a zero count.)
  REP	MOVSB			;Copy the remainder of the string to BUF.
+ENDIF
 TRMSTR:	MOV	BYTE PTR 0[DI],LOW 0	;store string terminator
 	MOV	SI,OFFSET BUF	;parse 0 terminated filename in BUF
 	MOV	DI,OFFSET FILNAM	; filling FDB FILNAM
-IF	CPM86
+IF	CPM86 OR SYSBAS
 	CALL	PARSFN
 ELSE
 	XOR	AL,AL		; don't skip any separators
@@ -1383,7 +1429,7 @@ ENDIF
 FLFCBX:
 	RET	
 
-IF	CPM86
+IF	CPM86 OR SYSBAS
 ;PARSFN - "d:name.ext" at [SI] (0 terminated) to an un-opened FCB at [DI]
 ; Exit  - [AL] = 1 if "?" or "*" was used, else 0.  DI preserved.
 ;
@@ -1405,7 +1451,15 @@ PARSFN:	PUSH	BX		;callers keep the text pointer in BX
 	CMP	BYTE PTR 1[SI],LOW ":"
 	JNE	PRSNAM
 	LODSB			;drive letter
+IF SYSBAS
+	CALL	MAKUPC		;as in GIO86, only fold lower-case letters
+	CMP	AL,LOW "@"
+	JB	PRSBAD
+	CMP	AL,LOW "Z"
+	JA	PRSBAD
+ELSE
 	AND	AL,LOW 0DFH
+ENDIF
 	SUB	AL,LOW "A"-1
 	MOV	BYTE PTR 0[DI],AL
 	INC	SI		;skip ":"
@@ -1418,7 +1472,14 @@ PRSNAM:	LEA	BX,1[DI]
 	LEA	BX,9[DI]
 	MOV	CX,3
 	CALL	PRSFLD
-PRSEND:	MOV	AL,DL
+PRSEND:
+IF SYSBAS
+	CMP	BYTE PTR [SI],0
+	JE	PRSDONE
+PRSBAD:	JMP	DERNMF
+PRSDONE:
+ENDIF
+	MOV	AL,DL
 	POP	DX
 	POP	BX
 	RET	
@@ -1446,7 +1507,14 @@ PRSFL2:	CMP	AL,LOW "a"
 	CMP	AL,LOW "z"
 	JA	PRSFL3
 	AND	AL,LOW 0DFH
-PRSFL3:	JCXZ	PRSFLD		;field full: ignore the rest
+PRSFL3:
+IF SYSBAS
+	OR	CX,CX
+	JNZ	PRSROOM
+	JMP	DERNMF
+PRSROOM:
+ENDIF
+	JCXZ	PRSFLD		;field full: ignore the rest
 	MOV	BYTE PTR 0[BX],AL
 	INC	BX
 	DEC	CX
@@ -1486,6 +1554,10 @@ SYSTEM:
 	JNZ	RESETX		;If wasn't EOS
 	CALL	CLSALL		;Close all files
 SYSTME:
+IF SYSBAS
+	INT	19H		;bootstrap again after closing files
+	JMP	SYSTME
+ELSE
 EXTRN	GIOTRM:NEAR
 	CALL	GIOTRM		;call device termination routines
 IF	CPM86
@@ -1502,6 +1574,7 @@ DSEG	ENDS
 dumy  PROC    FAR
 	RET			;intra-segment return
 dumy  ENDP
+ENDIF
 
 CSEG	ENDS
 	END

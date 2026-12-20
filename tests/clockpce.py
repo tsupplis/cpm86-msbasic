@@ -9,10 +9,31 @@ import re
 import shutil
 import tempfile
 
-from xferpce import DiskGuest
+from rompce import XT
 
 
-class ClockGuest(DiskGuest):
+class ClockGuest(XT):
+    def __enter__(self):
+        try:
+            self.prompt()
+            return self
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+
+    def wait_for(self, pattern):
+        for _ in range(150):
+            self.command('c 100000')
+            rows = self.screen()
+            display = '\n'.join(x for x in rows if x)
+            if re.search(pattern + r'\Z', display, re.IGNORECASE):
+                return display
+        raise AssertionError(display)
+
+    def issue(self, command, result):
+        self.type_line(command)
+        self.wait_for(result)
+
     def screen(self):
         # DOS Plus scrolls by advancing the VGA display-start address.
         video = self.command('s video')
@@ -50,7 +71,6 @@ def test(cfg, boot, data, mode, work, program_drive, hard_disk):
         config += f'\ndisk {{ drive={drive} type="auto" file="{target}" }}\n'
     (work/'test.cfg').write_text(config)
     with ClockGuest(work) as g:
-        g.cpm = False
         if hard_disk:
             for _ in range(3):
                 g.command('c f000000')

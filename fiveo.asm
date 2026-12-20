@@ -224,14 +224,15 @@ DSEG	ENDS
 	JNZ	SHORT NTCHNM	;NO
 IF ROMBAS
 	JMP FCERR		;MERGE requires an ASCII source file
-ENDIF
+ELSE
 	MOV	BYTE PTR MRGFLG,AL	;Set MERGE flag
 	INC	BX
+ENDIF
 NTCHNM:	DEC	BX		;Rescan file name
 	CALL	CHRGTR
 IF ROMBAS
 	EXTRN ROMCHOP:NEAR,ROMCHLD:NEAR,ROMCHSZ:NEAR
-	CALL ROMCHOP		;Verify the raw program before altering variables
+	CALL ROMCHOP		;Verify the program before altering variables
 ELSE
 	EXTRN	PRGFLI:NEAR
 	CALL	PRGFLI		;Evaluate file name and OPEN it
@@ -281,7 +282,7 @@ NTLINF:	CALL	SYNCHR
 CHMWDL:
 IF ROMBAS
 	JMP FCERR		;DELETE is part of CHAIN MERGE
-ENDIF
+ELSE
 	PUSHF			;Save ALL flag
 	MOV	BYTE PTR MDLFLG,AL	;Set MERGE w/ DELETE
 	CALL	CHRGTR		;Get char after comma
@@ -308,6 +309,7 @@ FCERRG:	JNAE	SHORT ??L004
 	JZ	SHORT ??L005
 	JMP	DNCMDA		;"ALL" option was present
 ??L005:
+ENDIF
 NTCHAL:	MOV	BX,CURLIN	;Save current line number on stack
 	PUSH	BX
 	MOV	BX,TXTTAB	;Start searching for COMMONs at program start
@@ -606,6 +608,7 @@ ENDIF
 	MOV	BX,CX		;Now adjust top of memory below saved vars
 	DEC	BX		;One lower to be sure
 	MOV	FRETOP,BX	;Update FRETOP to reflect new value
+IFE ROMBAS
 	MOV	AL,BYTE PTR MDLFLG	;MERGE w/ DELETE?
 	OR	AL,AL		;Test
 	JZ	SHORT NTMDLT	;No
@@ -619,6 +622,7 @@ ENDIF
 				;look at variables later (shouldnt be any)
 				;***PGA 7/7/81
 	CALL	LINKER		;Re-link lines just in case
+ENDIF
 ; Step 6 - load new program
 NTMDLT:	MOV	AL,LOW 1	;Set CHAIN flag
 	MOV	BYTE PTR CHNFLG,AL

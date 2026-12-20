@@ -44,7 +44,7 @@ ENDM
 	STIM=45D		;MS-DOS Set Time Function
 
 	PUBLIC	GWWID,PUT,GET,CHKINT
-IF	CPM86
+IF	CPM86 OR SYSBAS
 DSEG	SEGMENT PUBLIC 'DATASG'
 	EXTRN	DATIME:WORD,CLKOK:WORD
 DSEG	ENDS
@@ -163,7 +163,7 @@ PRSDAT:
 	CALL	FRESTR
 	MOV	CL,BYTE PTR 0[BX]	;Save string len in [CL]
 	CMP	CL,LOW 1	;String must not be null
-	IF CPM86
+	IF CPM86 OR SYSBAS
 	JNB DATEARG
 	JMP DATERR
 DATEARG:
@@ -178,11 +178,11 @@ ENDIF
 	CALL	GNUM8		;[AL]=day of month
 	MOV	DL,AL		;[DL] = day
 	CALL	DATSEP		;skip / or -
-	IF CPM86
+	IF CPM86 OR SYSBAS
 	CALL	NEEDDIG
 ENDIF
 	CALL	GNUM16		;[AX]=year (16 BITS)
-IF CPM86
+IF CPM86 OR SYSBAS
 	OR BL,BL
 	JNZ DATERR
 ENDIF
@@ -227,7 +227,7 @@ GNUML:	CALL	DIGIT		;[CX]=0..9
 	MUL	DX		;[AX]=[AX]*10
 	JO	DATERR		;branch if overflow
 	ADD	AX,CX		;add in new digit
-IF CPM86
+IF CPM86 OR SYSBAS
 	JC DATERR
 ENDIF
 	JMP	SHORT GNUML
@@ -250,7 +250,7 @@ DIGITX:	DEC	BL		;Length -1
 
 DATERR:	JMP	FCERR
 
-IF	CPM86
+IF	CPM86 OR SYSBAS
 ;DYOFYR converts YEAR, MONTH, DAY to binary DAY-OF-YEAR
 ; Entry - [CX]=binary year (19xx/20xx)
 ;         [DH]=binary month (1..12)
@@ -298,7 +298,7 @@ CKLEA1:	INC	AL
 	RET	
 ENDIF 
 
-IF	CPM86  
+IF	CPM86 OR SYSBAS
 ;SETDAT sets the system clock's date.
 ; Entry - [CX]=year (19xx/20xx)
 ;         [DH]=month (1..12)
@@ -360,7 +360,7 @@ SETDAT:
 GETDAT:
 	JMP FCERR
 ENDIF
-IFE	CPM86 OR ROMBAS
+IFE	CPM86 OR BIOSBAS
 SETDAT:	PUSH	BX
 	DOSIO	SDAT		;Give Date to MS-DOS.
 	OR	AL,AL		;Date OK?
@@ -429,7 +429,7 @@ PRSTIM:
 	JB	TIMERR		;Brif null str
 	MOV	SI,WORD PTR 1[BX]	;[SI] has addr of string.
 	MOV	BL,CL		;Working reg for string len.
-	IF CPM86
+	IF CPM86 OR SYSBAS
 	CALL NEEDDIG
 ENDIF
 	CALL	GNUM8		;[AX]=hours
@@ -450,7 +450,7 @@ ENDIF
 	CALL	GNUM8
 	CMP	AL,LOW 100D
 	JNB	TIMERR
-	IF CPM86
+	IF CPM86 OR SYSBAS
 	OR BL,BL
 	JNZ TIMERR
 ENDIF
@@ -469,7 +469,7 @@ TIMSEP:
 	CMP	AL,LOW "."
 	JNZ	TIMERR
 TIMFIELD:
-IF CPM86
+IF CPM86 OR SYSBAS
 NEEDDIG: OR BL,BL
 	JZ TIMERR
 	CMP BYTE PTR [SI],"0"
@@ -483,7 +483,7 @@ TIMSXX:
 TIMERR:	JMP	FCERR
 
 
-IF	CPM86  
+IF	CPM86 OR SYSBAS
 SETTIM:	CALL	GDTIME		;get current date/time into DATIME
 	PUSH	BX		;save text pointer
 	MOV	BX,OFFSET DATIME+2	;BX points to hours digit of buffer
@@ -523,6 +523,9 @@ GETTIM:	CALL	GDTIME		;get current date/time into DATIME
 	MOV	DH,AL		;[DH]=BCDBIN(DT.SEC)
 	RET	
 
+IF SYSBAS
+	EXTRN GDTIME:NEAR,SDTIME:NEAR
+ELSE
 ;GDTIME sets DATIME to the current date-time.
 ; Exit - All registers preserved.
 ;
@@ -566,6 +569,7 @@ CLKCHK:	TEST	BYTE PTR CLKOK,LOW 255D
 	RET	
 CLKERR:	JMP	FCERR
 
+ENDIF
 ;BCDBIN converts [[BX]] from 2-digit BCD to binary and
 ; returns it in [AL]
 ; Exit  - BX is incremented, AH, DL are destroyed.
@@ -588,7 +592,7 @@ SETTIM:
 GETTIM:
 	JMP FCERR
 ENDIF
-IFE	CPM86 OR ROMBAS
+IFE	CPM86 OR BIOSBAS
 SETTIM:	PUSH	BX
 	DOSIO	STIM		;Give Time to MS-DOS.
 	OR	AL,AL		;Date OK?

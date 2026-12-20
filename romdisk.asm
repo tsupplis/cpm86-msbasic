@@ -1,11 +1,16 @@
 ; ROM BASIC program-store statements and interactive initialization on drive A:.
-; Each header is followed by ceil(length/512) sectors of tokenized program.
-; The zero sector after the last record is the append point.
+; Tokenized BASIC-86 .BAS files. No ROM-specific header.
+include cfg.inc
+include msdosu.inc
 DSEG segment public 'DATASG'
 extrn TXTTAB:word,VARTAB:word,STKLOW:word,NLONLY:word,CHNFLG:word
-extrn wanted:byte,found:word,copying:byte,nbytes:word,crc:word,oldBase:word
-extrn sector:byte,payload:word
-extrn AUTFLG:word
+extrn wanted:byte,found:word,remain:word,dsize:word,failed:byte
+extrn FILMOD:byte,FILNM:byte
+busy db ?                      ; one shared stream for all disk statements
+copying db ?                   ; only the second pass changes program memory
+nbytes dw ?
+reloc dw ?
+limit dw ?
 runLoad db ?
 DSEG ends
 CSEG segment byte public 'CODESG'
@@ -17,7 +22,12 @@ extrn FRMEVL:near,FRESTR:near,CHNRET:near
 extrn SCCPTR:near,RUNC:near,SCRTCH:near,OUTDO:near,CRDO:near
 public DSKDSP, DFSTLD, PROCHK, PRODIR, PROSAV, PROLOD, CMPFBC
 public FILES, KILL, NAME, RESET, SYSTEM, SYSTME, ROMSAVE, ROMLOAD, ROMRUN
-DSKDSP dw 15 dup (offset DERDNA)
+extrn DERFAO:near,DERBFM:near,INIFDB:near,INCHSI:near,BCHRSI:near
+extrn openVolume:near,listFat:near,scan:near
+extrn rewind:near,take:near,prepare:near,emit:near,closeFile:near
+; Dispatch order follows GIO86U.INC. File zero is reserved by BASIC.
+DSKDSP dw seqEOF,DERDNA,DERDNA,seqClose,FCERR,DERDNA,seqOpen,seqIn,seqOut
+       dw seqPos,seqWidth,FCERR,FCERR,DERDNA,DERDNA
 DFSTLD:
 PROSAV:
 PROLOD:
@@ -32,23 +42,89 @@ PRODIR:
 RESET:
         ret
 
-extrn clearName:near,nameChar:near,openVolume:near,scan:near,nextRecord:near
-extrn fetchHeader:near,readPayload:near,appendRaw:near,initVolume:near
-public rawError,rawForeign,rawFull,rawName
-rawError:
+public diskError,showName
+diskError:
         cmp copying,0
         je reportIO
         jmp invalidLoad
 reportIO:
         jmp DERIOE
-rawForeign:
-        jmp DERDNA
-rawFull:
-        jmp DERDFL
-rawName:
+
+; One sector buffer. Other disk commands cannot disturb an open stream.
+public idle
+idle:
+        cmp busy,0
+        je idleOK
+        jmp DERFAO
+idleOK:
+        ret
+clearName:
+        call idle
+        push ds
+        pop es
+        cld
+        mov di,offset wanted
+        mov cx,8
+        mov al,' '
+        rep stosb
+        mov ax,4142h
+        stosw
+        mov al,'S'
+        stosb
+        mov di,offset wanted
+        ret
+nameChar:
+        cmp di,offset wanted+8
+        ja suffix
+        cmp al,'.'
+        je period
+        cmp di,offset wanted+8
+        je badName
+        call checkChar
+        stosb
+        ret
+checkChar:
+        cmp al,'_'
+        je goodName
+        cmp al,'0'
+        jb badName
+        cmp al,'9'
+        jbe goodName
+        and al,0dfh
+        cmp al,'A'
+        jb badName
+        cmp al,'Z'
+        ja badName
+goodName:
+        ret
+; DI beyond the stem denotes an explicit suffix. Compare against BAS
+; already in the padded name, leaving the rest of the input untouched.
+period:
+        cmp di,offset wanted
+        je badName
+        mov di,offset wanted+9
+        ret
+suffix:
+        cmp di,offset wanted+12
+        jae badName
+        and al,0dfh
+        cmp al,[di-1]
+        jne badName
+        inc di
+        ret
+endName:
+        cmp di,offset wanted
+        je badName
+        cmp di,offset wanted+8
+        jbe nameDone
+        cmp di,offset wanted+12
+        jne badName
+nameDone:
+        ret
+badName:
         jmp DERNMF
-hName equ 4
-; Parse an explicitly quoted, case-insensitive name of 1..12 printable bytes.
+
+; Parse an explicitly quoted, case-insensitive name of 1..8 letters, digits or underscores.
 getName:
         cmp byte ptr [bx],34
         je nameStart
@@ -63,13 +139,12 @@ nameNext:
         call nameChar
         jmp short nameNext
 nameEnd:
-        cmp di,offset wanted
-        je rawName
+        call endName
         inc bx
         cmp byte ptr [bx],0
         je nameOk
         cmp byte ptr [bx],':'
-        jne rawName
+        jne badName
 nameOk:
         ret
 
@@ -77,16 +152,9 @@ ROMSAVE:
         call getName
         push bx
         call openVolume
-        mov ax,1
         call scan
         call SCCPTR
-        mov si,TXTTAB
-        mov payload,si
-        mov oldBase,si
-        mov dx,VARTAB
-        sub dx,si
-        mov nbytes,dx
-        call appendRaw
+        call saveNative
         pop bx
         ret
 
@@ -116,6 +184,7 @@ chainName:
         lodsb
         call nameChar
         loop chainName
+        call endName
         call verifyProgram
         pop bx
         ret
@@ -138,14 +207,13 @@ ROMCHSZ:
 
 verifyProgram:
         call openVolume
-        mov ax,1
         call scan
         mov ax,found
         or ax,ax
         jnz loadFound
         jmp DERFNF
 loadFound:
-        call fetchHeader
+        call readNative
         mov dx,nbytes
         mov bx,TXTTAB
         add bx,dx
@@ -157,13 +225,6 @@ loadFound:
 tooLarge:
         jmp OMERR
 loadFits:
-        ; Verify the entire payload before replacing the current program.
-        mov copying,0
-        call readPayload
-        cmp dx,crc
-        je verified
-        jmp DERIOE
-verified:
         ret
 
 ROMCHLD:
@@ -171,42 +232,9 @@ ROMCHLD:
         mov runLoad,2
 copyProgram:
         call SCRTCH
-        mov ax,TXTTAB
-        mov payload,ax
         mov copying,1
-        call readPayload
+        call readNative
         mov copying,0
-        cmp dx,crc
-        jne invalidLoad
-        ; Rebase each line link. Check bounds and terminators before RUN.
-        mov bx,TXTTAB
-        mov di,bx
-        add di,nbytes
-        sub di,2
-fixLine:
-        mov ax,[bx]
-        cmp bx,di
-        je lastLine
-        sub ax,oldBase
-        jc invalidLoad
-        add ax,TXTTAB
-        jc invalidLoad
-        mov si,ax
-        sub ax,bx
-        jb invalidLoad
-        cmp ax,5
-        jb invalidLoad
-        cmp si,di
-        ja invalidLoad
-        cmp byte ptr [si-1],0
-        jne invalidLoad
-        mov [bx],si
-        mov bx,si
-        jmp short fixLine
-lastLine:
-        or ax,ax
-        jnz invalidLoad
-        add di,2
         mov VARTAB,di
         call RUNC
         cmp runLoad,2
@@ -225,130 +253,258 @@ invalidLoad:
         call SCRTCH
         jmp DERIOE
 
-; List only the newest revision of each name. Scan ahead without a RAM catalog.
 FILES:
+        call idle
         push bx
         call openVolume
-        mov ax,1
-listNext:
-        push ax
-        call nextRecord
-        jc listDone
-        pop dx
-        push ax
-        mov si,offset sector+hName
-        mov di,offset wanted
-        mov cx,12
-        rep movsb
-        call scan
-        cmp found,0
-        jne listSkip
-        mov si,offset wanted
-        mov cx,12
+        call listFat
+        pop bx
+        ret
+
+; SI points to a root entry in the shared sector.
+showName:
+        mov cx,8
 listChar:
         lodsb
-        or al,al
-        jz listEnd
-        push si
+        cmp al,32
+        je listEnd
         push cx
+        push si
         call OUTDO
-        pop cx
         pop si
+        pop cx
         loop listChar
 listEnd:
         call CRDO
-listSkip:
-        pop ax
-        jmp short listNext
-listDone:
-        pop ax
-        pop bx
         ret
-; Standalone, literal keyboard command. On a non-match BX still points one
-; byte before BUF and the normal BASIC tokenizer receives the original line.
-extrn ISFLIO:near,PINLIN:near
-public ROMPROMPT
-initText db 'INIT'
-askInit db 'Erase programs on A:? Type YES: ',0
-ROMPROMPT:
-        cmp byte ptr AUTFLG,0
-        jne promptReturn
-        call ISFLIO
-        jnz promptReturn
-        lea si,[bx+1]
-        call spaces
-        mov di,offset initText
-        mov cx,4
-matchInit:
-        lodsb
-        and al,0dfh
-        cmp al,cs:[di]
-        jne promptReturn
+
+mustGet:
+        call take
+        jnc haveByte
+        jmp diskError
+haveByte:
+        ret
+
+; Scan before SCRTCH, then repeat with a hard copy bound. DOS and ROM
+; have different text bases. Validate relative links as we walk the tokens.
+readNative:
+        call rewind
+        call mustGet
+        cmp al,0ffh
+        je binary
+        jmp diskError
+binary:
+        mov di,TXTTAB
+        mov ax,di
+        add ax,nbytes
+        mov limit,ax
+readLine:
+        mov si,di
+        call takeText
+        mov dl,al
+        call takeText
+        mov dh,al
+        or dx,dx
+        jz readEnd
+        mov cx,2
+skipArgs:
+        call takeText
+        loop skipArgs
+token:
+        call takeText
+        or al,al
+        jz lineDone
+        cmp al,31
+        ja token
+        xor ah,ah
+        mov bx,ax
+        mov cl,cs:operands[bx]
+        jcxz token
+        jmp short skipArgs
+lineDone:
+        sub dx,di
+        cmp si,TXTTAB
+        jne compareLink
+        mov reloc,dx
+compareLink:
+        cmp dx,reloc
+        jne invalid
+        cmp copying,0
+        je readLine
+        mov [si],di
+        jmp short readLine
+readEnd:
+        call mustGet
+        cmp al,1ah
+        jne invalid
+        cmp remain,0
+        je lengthOK
+        cmp remain,127
+        ja invalid
+        test dsize,127
+        jnz invalid
+lengthOK:
+        mov ax,di
+        sub ax,TXTTAB
+        cmp copying,0
+        je gotLength
+        cmp ax,nbytes
+        jne invalid
+gotLength:
+        mov nbytes,ax
+        ret
+takeText:
+        call mustGet
+        cmp copying,0
+        je countOnly
+        cmp di,limit
+        jae invalid
+        mov [di],al
+countOnly:
         inc di
-        loop matchInit
-        mov dl,1
-        cmp byte ptr [si],0
-        je askErase
-        cmp byte ptr [si],' '
-        jne promptReturn
-        call spaces
-        cmp byte ptr [si],0
-        je askErase
-        mov ax,[si]
-        cmp ax,3233h            ; "32"
-        je lastDigit
-        cmp ax,3237h            ; "72"
-        jne promptReturn
-        inc dl
-lastDigit:
-        cmp byte ptr [si+2],'0'
-        jne promptReturn
-        add si,3
-        call spaces
-        cmp byte ptr [si],0
-        jne promptReturn
-        jmp short askErase
-promptReturn:
+        jz invalid
+        ret
+invalid:
+        jmp diskError
+; Inline numeric operands (00h..1Fh) can contain both NUL and 1Ah.
+operands db 11 dup (0),2,2,2,2,1,12 dup (0),2,4,0,8
+
+; Mirror DOS BINSAV and DSKCLS. The logical file ends at 1Ah. Fill the
+; remainder of the last 128-byte FCB record without leaking RAM contents.
+saveNative:
+        cmp found,0
+        je startFile
+        call rewind
+        call mustGet
+        cmp al,0ffh
+        jne wrongType
+startFile:
+        call prepare
+        mov al,0ffh
+        call emit
+        mov si,TXTTAB
+saveloop:
+        lodsb
+        call emit
+        cmp si,VARTAB
+        jb saveloop
+        mov al,1ah
+        call emit
+padFCB:
+        test dsize,127
+        jnz padByte
+        jmp closeFile
+padByte:
+        xor al,al
+        call emit
+        jmp short padFCB
+wrongType:
+        jmp diskError
+
+; Single sequential A: file using the same FAT, sector and chain state.
+seqOpen:
+        or bx,bx               ; file zero is reserved for interpreter I/O
+        jz unavailable
+        cmp al,1
+        ja unavailable
+        test FILMOD,MD_SQI+MD_SQO
+        jz modeErr
+        call idle
+        push bx
+        call openVolume
+        mov si,offset FILNM
+        mov di,offset wanted
+        mov cx,11
+seqName:
+        lodsb
+        cmp al,' '
+        je seqChar
+        call checkChar
+seqChar:
+        stosb
+        loop seqName
+        cmp wanted,' '
+        je badFile
+        cmp word ptr wanted+8,4142h
+        jne startSeq
+        cmp byte ptr wanted+10,'S'
+        je badFile
+startSeq:
+        call scan
+        cmp FILMOD,MD_SQI
+        jne seqCreate
+        cmp found,0
+        je notHere
+        call rewind
+        jmp short linkSeq
+seqCreate:
+        call prepare
+linkSeq:
+        pop bx
+        mov ax,0300h           ; mode mask SQI | SQO, device 0
+        xor cx,cx
+        mov dx,255
+        call INIFDB
+        mov failed,0
+        mov busy,1
+        ret
+unavailable:
+        jmp DERDNA
+badFile:
+        jmp DERNMF
+notHere:
+        jmp DERFNF
+modeErr:
+        jmp DERBFM
+seqClose:
+        mov busy,0
+        cmp failed,0
+        jne endSeq
+        cmp byte ptr F_MODE[si],MD_SQO
+        jne endSeq
+        mov al,1ah
+        call emit
+        jmp closeFile
+endSeq:
+        ret
+seqEOF:
+        call INCHSI
+        mov bx,-1
+        jc endSeq
+        inc bx
+        jmp BCHRSI
+seqIn:
+        call take
+        jc endSeq
+        cmp al,1ah
+        je pastEOF
         clc
         ret
-askErase:
-        push dx
-        mov si,offset askInit
-askChar:
-        mov al,cs:[si]
-        inc si
-        or al,al
-        jz getAnswer
-        push si
-        call OUTDO
-        pop si
-        jmp short askChar
-getAnswer:
-        call PINLIN
-        pop dx
-        jc returnReady
-        lea si,[bx+1]
-        call spaces
-        lodsw
-        and ax,0dfdfh
-        cmp ax,4559h
-        jne returnReady
-        lodsb
-        and al,0dfh
-        cmp al,'S'
-        jne returnReady
-        call spaces
-        cmp byte ptr [si],0
-        jne returnReady
-        mov al,dl
-        call initVolume
-returnReady:
+pastEOF:
         stc
         ret
-spaces:
-        cmp byte ptr [si],' '
-        jne promptReturn
-        inc si
-        jmp short spaces
+seqOut:
+        cmp byte ptr F_MODE[si],MD_SQI
+        je endSeq
+        cmp failed,0
+        jne badStream
+        cmp al,13
+        jne printable
+        mov byte ptr F_POS[si],0
+printable:
+        cmp al,32
+        jb sendByte
+        inc byte ptr F_POS[si]
+sendByte:
+        jmp emit
+badStream:
+        jmp diskError
+seqPos:
+        mov ah,F_POS[si]
+        ret
+seqWidth:
+        mov ah,F_WID[si]
+        ret
+
 CSEG ends
 end

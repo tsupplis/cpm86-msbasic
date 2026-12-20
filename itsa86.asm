@@ -52,6 +52,7 @@ INITSA:
 	MOV	BX,WORD PTR TXTTAB
 	DEC	BX
 	MOV	WORD PTR 0[BX],0D
+IFE BIOSBAS
 	MOV	BX,WORD PTR TEMP8	;POINT TO START OF COMMAND LINE
 	MOV	AL,BYTE PTR 0[BX]	;GET BYTE POINTED TO
 	OR	AL,AL		;IF ZERO, NO FILE SEEN
@@ -60,6 +61,7 @@ INITSA:
 	JNZ	NORUN
 	JMP	LRUN		;TRY TO RUN FILE
 NORUN:	JMP	LOAD		;load it only
+ENDIF
 GREADY:	JMP	READY
 	PAGE	
 	SUBTTL  Initialization Support Routines
@@ -75,7 +77,7 @@ DSEG	ENDS
 	EXTRN	LINPRT:NEAR,STROUT:NEAR,CRDO:NEAR	;COM
 
 
-	PUBLIC	MAPCLC,MAPINI
+	PUBLIC	MAPINI
 
 ;MAPINI - Set up the final memory map.
 ;Entry  - NEWDS  = final DS:
@@ -83,6 +85,17 @@ DSEG	ENDS
 ;Exit   - DS: and stack moved.
 ;
 MAPINI:
+IF BIOSBAS
+	; No PSP, command line or relocation. Startup has set MAXMEM
+	; to the size of the segment that already contains our data.
+	POP	BX
+	MOV	SP,MAXMEM
+	PUSH	BX
+	MOV	AX,DS
+	MOV	ES,AX
+	MOV	SAVSEG,AX
+	CLD
+ELSE
 ;Move the stack to the end of the new memory map
 	POP	BX		;Return address
 	CLI			;disable external interrupts
@@ -113,13 +126,18 @@ BLKCPY:
 	MOV	WORD PTR SAVSEG,AX	;For PEEK/POKE
 	STI			;enable external interrupts
 
+ENDIF
 ;Insure zeros at TXTTAB
 	MOV	BX,WORD PTR TXTTAB
 	MOV	WORD PTR 0[BX],0D
 	MOV	BYTE PTR 2[BX],LOW 0D	;Three zeros necessary
 
 ;Call CLEARC to set up stack and finalize the memory map
+IF BIOSBAS
+	MOV	AX,MAXMEM
+ELSE
 	MOV	AX,WORD PTR MSWSIZ
+ENDIF
 ;Make sure that [TXTTAB]+<stack size>+32 does not overflow memory
 	MOV	BX,WORD PTR TOPMEM
 	SUB	BX,WORD PTR STKLOW	;BX=stack size
@@ -131,6 +149,7 @@ BLKCPY:
 	JB	GOMERR		;BRIF no room left
 	CMP	BX,WORD PTR TXTTAB	;Is new MAXMEM big enough?
 	JBE	GOMERR		;BRIF new MAXMEM smaller than data area
+IFE BIOSBAS
 MAXRQ1:	MOV	BX,AX
 	SUB	BX,WORD PTR MAXMEM	;Calc. seg. size difference
 	MOV	WORD PTR MAXMEM,AX	;Memory request
@@ -138,20 +157,23 @@ MAXRQ1:	MOV	BX,AX
 	ADD	WORD PTR STKLOW,BX
 	ADD	WORD PTR FILTAB,BX
 	ADD	WORD PTR MEMSIZ,BX
+ENDIF
 	POP	BX		;Return address (BX saved by CLEARC)
 	CALL	CLEARC
 	PUSH	BX		;Return address (BX saved by CLEARC)
 
 ;Set up program segment prefix
-IFE	CPM86 OR ROMBAS
+IFE	CPM86 OR BIOSBAS
 	MOV	DX,DS
 	MOV	AH,LOW 38D	;Function ^H26
 	INT	33D		;MSDOS function request
 ENDIF
 
 ;Print free bytes message
+IFE BIOSBAS
 	TEST	BYTE PTR FREFLG,LOW 255D	;BYTES FREE message flag
 	JNZ	MAPINX		;Exit - message not to be printed
+ENDIF
 	MOV	BX,WORD PTR MEMSIZ
 	SUB	BX,WORD PTR TXTTAB
 	DEC	BX
@@ -171,6 +193,8 @@ GOMERR:	JMP	OMERR
 
 CSEND:
 
+IFE BIOSBAS
+	PUBLIC MAPCLC
 ;MAPCLC - Calculate the final memory map limits.
 ;Entry  - MSWFLG = Flag nonzero when /M: option exists
 ;         MSWSIZ = /M: option size
@@ -178,7 +202,7 @@ CSEND:
 ;         MSWSIZ = Highest memory address (future MAXMEM)
 ;
 MAPCLC:
-IF	CPM86 OR ROMBAS
+IF	CPM86
 	MOV	DX,DS		;CP/M-86: the data group stays where it was loaded
 ELSE
 ;NEWDS = CS: + paragraphs of resident code (everything before CSEND)
@@ -246,6 +270,7 @@ LESS64:
 	POP	CX		;restore caller's CX
 	RET	
 SGOFER:	JMP	OMERR
+ENDIF
 
 CSEG	ENDS
 	END

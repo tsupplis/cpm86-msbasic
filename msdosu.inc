@@ -34,7 +34,11 @@ ELSE
 IFNB	<FUNC>  
 	MOV	AH,LOW OFFSET FUNC
 ENDIF 
+IF SYSBAS
+	CALL	SYSFCB		;standalone FCB service, no OS interrupt
+ELSE
 	INT	33D		;MSDOS system call
+ENDIF
 ENDIF
 ENDM 
 
@@ -119,6 +123,9 @@ ENDIF
 	FCB_EX=F_FCB+12D	;FILE EXTENT (identifies block of 128 logical records)
 	FCB_RC=F_FCB+14D	;RECORD SIZE
 	FCB_FS=F_FCB+16D	;FILE SIZE IN BYTES
+IF SYSBAS
+	FCB_LEN=F_FCB+28D	;valid bytes in last transfer (SYSFCB)
+ENDIF
 	FCB_NR=F_FCB+32D	;NEXT RECORD NUMBER
 	FCB_RN=F_FCB+33D	;CP/M 2.x Random Record Number
 
