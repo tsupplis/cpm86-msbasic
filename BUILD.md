@@ -64,6 +64,7 @@ The launcher runs in `pce/`, so `../app.img` selects the image in the project ro
 | `make testall` | All three suites in parallel, logs in `build/test-*.log` |
 | `python3 tests/rompce.py` | ROM and FAT12 after `make rom` |
 | `python3 tests/rompce.py --dos` | Also exchange tokenized programs with DOS after `make rom dos` |
+| `python3 tests/npxpce.py` | Disk BASIC double multiply and divide with and without an 8087, against exact results, after `make sys` |
 | `python3 tests/syspce.py` | Boot, `AUTOEXEC.BAS`, `SYSTEM`, `MON`, text screen, BIOS extension, file I/O, clock and PCE demos after `make sys rom` |
 
 The emu2 suites compare `tests/*.txt` transcripts with reviewed differences
@@ -89,6 +90,7 @@ in [tests/accept](tests/accept). The PCE suites use temporary disk images.
 |---|---|
 | `*.asm`, `*.inc` | MASM sources, `oem.inc` switches and per-target generated `cfg.inc` |
 | `giotty.asm`, `oemio.asm` | Console, line editor and OS calls |
+| `math87.inc` | 8087 double multiply and divide, in every build except ROM (`NPX87` in `oem.inc`) |
 | `romboot.asm`, `romio.asm` | Standalone startup, BIOS console and printer |
 | `fatboot.asm`, `fatinit.asm`, `fatvol.asm` | Boot sector, `INIT` and FAT12 |
 | `romdisk.asm` | ROM program and sequential I/O |

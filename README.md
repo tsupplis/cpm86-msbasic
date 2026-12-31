@@ -106,6 +106,7 @@ CP/M-86. Options are case-insensitive and may precede or follow the filename.
 | ERR 68 message | Unprintable error | Unprintable error | "Device Unavailable" | "Device Unavailable" (device names) |
 | Command line `/F:` `/S:` `/M:` | ✔ | ✔ | ✔ | ✔ (`/F:` and `/S:` ignored) |
 | Command line `/NOB[ANNER]` and `/NOR[UN]` | ✘ | ✘ | ✘ | ✔ |
+| 8087 for double multiply and divide, with identical results | ✘ | ✘ | ✘ | ✔ when installed |
 | Graphics, sound, CLS/LOCATE/COLOR/SCREEN, KEY | ✘ | ✘ | ✔ | ✘ removed |
 | COM:, light pen, joystick, cassette, events (ON KEY…) | ✘ | ✘ | ✔ | ✘ removed |
 | CHDIR/MKDIR/SHELL/ENVIRON, VARPTR$, Kanji | ✘ | ✘ | ✔ | ✘ removed |
@@ -122,6 +123,7 @@ Close all files before changing disks.
 | Programs | `LOAD`, `SAVE`, `RUN`, `CHAIN`, `MERGE`, `CHAIN MERGE` | `LOAD`, `SAVE`, `RUN`, `CHAIN` |
 | Data | Multiple files, sequential, append, random | One sequential file, 65,535 bytes maximum |
 | Directory | `FILES` with wildcards, `NAME`, `KILL` | `FILES` lists program names |
+| 8087 | Double multiply and divide, when installed | Not used, no room in the ROM |
 
 Use `INIT` for a formatted 320 KiB floppy or `INIT 720` for 720 KiB.
 **Typing `YES` at the prompt erases all files on A:, including `MBASIC.SYS`.**
@@ -153,7 +155,7 @@ digits and underscores.
 |---|---|
 | Extensive testing on real DOS 1.10 / CP/M-86 1.1 / Concurrent DOS | start-up checked, full `tests/` not yet run there |
 | LINK 5.10b | currently rejects the object set; LINK 3.65a used |
-| 8087 support, more devices | only if it stays OS-generic |
+| More devices | only if it stays OS-generic |
 
 ## 7. Fun facts and quirks (found in the 1983 code)
 

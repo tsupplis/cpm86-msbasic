@@ -51,7 +51,7 @@ ifeq ($(TARGET),sys)
 MODS := $(filter-out oemio biboot,$(MODS)) sysfile sysclock sysvideo sysmon fatinit fatvol fatboot romio romboot
 endif
 
-INCS    = oem bintrp ibmres gio86u msdosu cfg
+INCS    = oem bintrp ibmres gio86u msdosu cfg math87
 
 OBJS    = $(addprefix $(BLD)/,$(addsuffix .obj,$(MODS)))
 STAGED  = $(addprefix $(BLD)/,$(addsuffix .asm,$(MODS)) $(addsuffix .inc,$(INCS)))
